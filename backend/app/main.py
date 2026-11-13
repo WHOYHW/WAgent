@@ -12,6 +12,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import UTC, date, datetime
+from time import perf_counter
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,11 +27,14 @@ from .cache import make_cache
 from .config import settings
 from .conversation import SessionStore
 from .db import async_session_factory, get_db, init_db
+from .devapi import router as dev_router
 from .kb import ArkEmbeddingClient, HybridRetriever
 from .llm.adapter import ArkLLMClient
 from .logging_util import get_logger
 from .mcp import mcp_lifespan, mount_mcp
-from .orchestrator import Event, LLMClient, Orchestrator
+from .obs import metrics as obs_metrics
+from .obs.middleware import install_metrics
+from .orchestrator import Event, EventType, LLMClient, Orchestrator
 from .orm import ReminderDispatch
 from .reminder.engine import ReminderEngine
 from .reminder.evaluator import CourseEvaluator, LibraryDueEvaluator
@@ -155,6 +159,13 @@ if settings.cors_allow_origins:
         allow_methods=["POST", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
+
+# ---- 可观测性（文档 20 D1，O1）----
+# metrics_enabled=True 才装配（enable 懒导入 prometheus_client + /metrics 端点
+# + HTTP 计时中间件）；False 时根本不调用——/metrics 保持 404，默认零行为变化，
+# 全库无 prometheus_client 导入副作用（AC-20a）。
+if settings.metrics_enabled:
+    install_metrics(app)
 
 
 def _services(db: AsyncSession = Depends(get_db)) -> Services:
@@ -481,7 +492,7 @@ def _sse_frame(ev: Event) -> str:
     return f"event: {ev.type.value}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
-async def _sse(agen) -> AsyncIterator[str]:
+async def _sse(agen, *, request_started: float | None = None) -> AsyncIterator[str]:
     """六类 Event 流 → SSE 帧流。
 
     断线清理（03 难点 2 的履约）：客户端断开时 Starlette 关闭本生成器，
@@ -489,8 +500,17 @@ async def _sse(agen) -> AsyncIterator[str]:
     清理本身炸裂。中间消息已由编排层即时落库，断线最多丢最终 assistant
     消息一条——"宁缺半截"。
     """
+    first_token_seen = False
     try:
         async for ev in agen:
+            # O1 打点：SSE 首字延迟（请求开始 → 首个 TOKEN 事件，流式体验核心）。
+            if (
+                request_started is not None
+                and not first_token_seen
+                and ev.type is EventType.TOKEN
+            ):
+                first_token_seen = True
+                obs_metrics.observe_first_token(perf_counter() - request_started)
             yield _sse_frame(ev)
     finally:
         with suppress(Exception):
@@ -505,8 +525,14 @@ async def chat(
 ):
     """对话主入口（07 设计 §2.2）：401/422 在流开始前返回；流一旦开始
     HTTP 恒 200，一切失败以 error 帧表达，前端以 done/error 帧为终态。"""
+    request_started = perf_counter()  # O1 首字延迟锚（401/422 不经过此处不受影响）
     return StreamingResponse(
-        _sse(orch.run(student_id, body.content, body.session_id)),
+        _sse(orch.run(student_id, body.content, body.session_id), request_started=request_started),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# ---- dev-only 联调辅助（devapi：is_dev 门控，非 dev 一律 404）----
+# Web 测试端（frontend/）登录签发 + 下发记录列表，见 app/devapi.py 模块注释。
+app.include_router(dev_router)

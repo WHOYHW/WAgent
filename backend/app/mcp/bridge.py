@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings
 from ..kb.schemas import KbSearchParams
+from ..obs import metrics as obs_metrics
 from ..orchestrator import EventType, Orchestrator
 from ..schemas import GradeQueryParams, LibraryLoansParams, TimetableQueryParams
 from ..tools import Services, ToolContext, ToolRegistry
@@ -84,9 +85,13 @@ def build_mcp_server(
         if student_id is None:
             raise ToolError(_MISSING_IDENTITY_MESSAGE)
         params = build_params(student_id)  # params_model 构造即校验（体内校验，不搞动态 schema）
-        async with session_factory() as db:
-            ctx = ToolContext(student_id=student_id, services=services_factory(db), channel=channel)
-            result = await registry.dispatch(name, ctx, params)
+        # O1 打点：MCP 面调用计数（成败都计——外部客户端的调用量本身就是观测对象）。
+        try:
+            async with session_factory() as db:
+                ctx = ToolContext(student_id=student_id, services=services_factory(db), channel=channel)
+                result = await registry.dispatch(name, ctx, params)
+        finally:
+            obs_metrics.inc_mcp_call(name, channel)
         return result.model_dump_json()
 
     mcp = FastMCP(

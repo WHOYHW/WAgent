@@ -21,6 +21,7 @@ from ..config import Settings
 from ..config import settings as default_settings
 from ..kb import ArkEmbeddingClient, HybridRetriever, Retriever
 from ..logging_util import get_logger, write_audit
+from ..obs import metrics as obs_metrics
 from ..security import mask_student_id
 
 logger = get_logger("tools")
@@ -209,6 +210,11 @@ class ToolRegistry:
         result_value: str = "ok"
         try:
             result = await tool.call(ctx, params)
+            # O1 打点：降级状态（ToolMeta.degrade_status，五工具统一出参字段；
+            # kb 等无 meta 的结果模型自动跳过）。
+            _meta = getattr(result, "meta", None)
+            if _meta is not None and getattr(_meta, "degrade_status", None) is not None:
+                obs_metrics.inc_degrade(name, _meta.degrade_status)
         except ToolError:
             result_value = "error"
             raise
@@ -218,6 +224,10 @@ class ToolRegistry:
             raise
         finally:
             latency = int((datetime.now(UTC) - start).total_seconds() * 1000)
+            # O1 打点（贴审计 finally，同源延迟；未启用时 no-op 零开销）：
+            # 计数 {tool, result} 与延迟直方图，与 audit_log 同一事实源。
+            obs_metrics.inc_tool_call(name, result_value)
+            obs_metrics.observe_tool_latency(name, latency / 1000)
             # mode="json"：date/datetime/enum 序列化为 JSON 兼容类型（审计列是 JSON）。
             args_digest = _mask_args(params.model_dump(mode="json"))
             if ctx.services.db is not None:

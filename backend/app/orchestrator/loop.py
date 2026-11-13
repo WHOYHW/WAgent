@@ -21,6 +21,7 @@ from ..config import Settings
 from ..conversation import SessionExpired, SessionNotFound, SessionStore
 from ..guardrail import GuardrailResult, check_redlines
 from ..logging_util import get_logger, get_trace_id, set_trace_id, write_audit
+from ..obs import metrics as obs_metrics
 from ..prompts import PROMPT_VERSION, SYSTEM_PROMPT
 from ..schemas import HandoffCreateParams, MessageIn
 from ..schemas.conversation import Message
@@ -187,6 +188,8 @@ class Orchestrator:
         except LLMStreamFailure:
             # F6 llm_unavailable：主循环首请求即失败（本轮 user 消息已落库）
             logger.exception("llm_first_request_failed")
+            # O2 打点：LLM 流失败计数（告警数据源，见文档 20 §5.2）。
+            obs_metrics.inc_llm_stream_error()
             yield self._emit(
                 EventType.ERROR,
                 {"code": "llm_unavailable", "message": "AI 服务暂时不可用，请稍后重试"},
@@ -319,6 +322,12 @@ class Orchestrator:
             )
         except Exception:
             logger.exception("redline_audit_failed")
+
+        # O1 打点（文档 20 §五）：红线规则维度逐条累计 + 轮三态（blocked），
+        # 与审计同位；未启用时 no-op 零开销。
+        for rule in gr.rules:
+            obs_metrics.inc_redline(rule)
+        obs_metrics.inc_chat_turn(blocked=True, fused=False)
 
         for piece in _split_script(template):
             yield self._emit(EventType.TOKEN, {"delta": piece}, session)
@@ -648,6 +657,8 @@ class Orchestrator:
         定位"哪版提示词 × 哪个模型"产生了这轮行为；工具调用明细由
         tools/base.py 各自留痕，此处只做轮级汇总。审计失败不阻断收尾。
         """
+        # O1 打点：轮三态（正常完成 / 熔断 fused），贴审计同位。
+        obs_metrics.inc_chat_turn(blocked=False, fused=budget_exhausted)
         try:
             await write_audit(
                 self.store.db,

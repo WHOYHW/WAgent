@@ -19,6 +19,7 @@ from ..degrade import render_degrade_text
 from ..kb import Retriever
 from ..kb.schemas import KbSearchParams, KbSearchResult
 from ..logging_util import get_logger
+from ..obs import metrics as obs_metrics
 from ..orm import KbChunk
 from ..schemas.meta import DegradeStatus, ToolMeta, ToolSource
 from .base import Tool, ToolContext, ToolError, ToolSpec
@@ -66,6 +67,8 @@ class KnowledgeSearchTool(Tool):
         now = datetime.now(UTC)
         synced_at = await self._corpus_synced_at(ctx, now)
         is_stale = (now - synced_at).total_seconds() > settings.kb_stale_hours * 3600
+        # O1 打点：检索模式 + 命中块累计（零命中率 = 语料缺口信号，直通 K7 回流线）。
+        obs_metrics.inc_kb_search(retrieval.mode, hits=len(items))
         meta = ToolMeta(
             source=ToolSource.INTERNAL,
             synced_at=synced_at,

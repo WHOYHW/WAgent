@@ -55,4 +55,5 @@ layers = [
     "app.guardrail", "app.stale", "app.degrade", "app.logging_util",
     "app.db", "app.security", "app.cache",
     "app.orm", "app.schemas", "app.config", "app.cache_redis", "app.prompts",
+    "app.obs",         # 可观测性基座（20）：最底层——谁都能 import 它、它不 import 任何 app 模块
 ]

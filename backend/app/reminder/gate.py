@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ..adapters.push import PushAdapter
 from ..config import Settings
 from ..logging_util import get_logger
+from ..obs import metrics as obs_metrics
 from ..orm import ReminderDispatch, ReminderSubscription
 from .candidates import daily_dispatch_count
 from .evaluator import CAMPUS_TZ
@@ -302,6 +303,8 @@ async def dispatch(
                 stats.degraded += len(row_ids)
             else:
                 stats.failed += len(row_ids)
+            # O1 打点：下发终态计数（按行累计，与 dispatch.status 终态同源）。
+            obs_metrics.inc_reminder_dispatch(receipt.status, amount=len(row_ids))
         await db.commit()
 
     logger.info(
