@@ -1,0 +1,11 @@
+﻿{
+  "base_url": "http://127.0.0.1:8000/mcp/",
+  "concurrency": 5,
+  "rounds": 3,
+  "ok_calls": 15,
+  "failures": 0,
+  "wall_seconds": 4.7,
+  "rps": 3.2,
+  "latency_ms": {"p50": 328.6, "p95": 3598.1, "p99": 3645.1, "mean": 1407.2},
+  "note": "O3 冒烟档（并发 5 x 3 轮）；P95 受首轮 5 会话并发 initialize + SQLite 写锁争用抬高，回归基线以 chat HTTP 面为准"
+}

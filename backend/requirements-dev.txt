@@ -9,3 +9,7 @@ asgi-lifespan>=2.1     # MCP Streamable HTTP 测试：httpx ASGITransport 不执
 # 工程化基线（16：lint + 导入契约，运行时零新增）
 ruff>=0.14
 import-linter>=2.0
+
+# 负载评测（文档 20 D3，O3 消费）：Python 原生可复用 security.encode_token 真签 JWT
+# 与 SSE 逐帧解析；负载是破坏性评测，CI 禁跑，真机手动档 + 结果留档
+locust>=2.32
