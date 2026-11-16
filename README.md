@@ -112,7 +112,13 @@ pip install -r requirements.txt
   - [x] M1 设计先行：D1~D4 裁决（身份传输层 JWT 注入 / 只直暴 write=False 且 boundary=AI 读工具 / Streamable HTTP 挂现有 FastAPI + stdio 演示双入口 / `mcp_enabled=False` 门控）+ 附录 A 暴露词表与排除理由
   - [x] M2 桥接与挂载：`app/mcp/`（identity 中间件按 /mcp 前缀强制 Bearer JWT + contextvar 注入、bridge 属性过滤 + 期望集冻结断言 fail fast、每调用独立 db 会话经 registry.dispatch 统一审计 channel="mcp"）；HTTP 档 mount /mcp + 父 lifespan 内驱动 session manager（python-sdk#1367 坑）、stdio 入口 `python -m app.mcp` 双门控（MCP_DEMO_STUDENT_ID，dev-only，channel="mcp-stdio"）
   - [x] M2 chat 通道：`campus_agent_chat` 整体包装 `Orchestrator.run()`（事件流收口为 `{session_id, reply, blocked}`）——外部客户端获得完整护栏（红线 F2 / 写门禁 F4b / 熔断 F5）的唯一通道，写工具永不直暴；`app.mcp` 进 import-linter layers（main 之下、orchestrator 之上）
+- [x] 可观测性与运维栈（工程闭环，实施设计 [`docs/项目文档/20-可观测性工程闭环设计.md`](./docs/项目文档/20-可观测性工程闭环设计.md)）
+  - [x] M1 设计先行：D1~D5 裁决（Prometheus 拉模式 /metrics 门控 / OTel 阶段二缓行仅留端点占位 / locust 负载评测 dev-only / compose 三服务运维栈）+ 依赖钉版（prometheus-client 运行时 / locust dev）+ compose 扩三服务（prometheus / grafana / postgres:16，配置挂载 `ops/`）+ config 四字段（metrics_enabled / otlp_endpoint / db_pool_size / db_max_overflow）
+  - [x] O1 指标模块 + /metrics 门控端点 + 埋点接线（编排层与 registry.dispatch 收口；`app.obs` 底层包，词表见文档 20 §3.1 v1.1）
+  - [x] O2 面板与告警：Grafana dashboard-as-code（provisioning JSON 六面板版本化）+ 告警词表五条（红线突增 / llm_unavailable 比例 / 单工具降级 / kb 零命中率 / 首字 P99 超 8s SLO，见文档 20 §3.4 v1.2）+ promtool 确定性单测进 CI（ops job）+ Alertmanager → 企微机器人 webhook（url_file 读密钥，URL 不入库）
+  - [x] O3 负载评测与性能基线：`perf/`（fake LLM 流式桩 + locust 两场景 + MCP 独立 asyncio 脚本 + 心跳抖动解析）——首跑校准 50 并发 5 分钟 **19,962 请求 0 失败 / 查询轮首字 P99 1.9s / 整轮 P99 2.2s / 心跳 279 tick 连续无饿死（负载期 scan 膨胀 +75% 根因 SQLite 争用）**，回归线固化 [`docs/performance-baseline.md`](./docs/performance-baseline.md)，压测不进 CI（15 §7.6 手动重跑纪律）
+  - [x] O4 连接池消费 + postgres:16 生产对齐验证：kb 全文检索改**应用层 BM25 纯函数**（D6：FTS5 全套 SQLite 专有物退役，检索内核 SQLite/PG 一条代码路径，统一语料键 `(MAX(corpus_version), MAX(id), COUNT(*))`）+ 0006 清理迁移 + `make_engine` 池参数透传（pool_pre_ping 断连自愈）+ `TEST_DB=pg` 双方言测试矩阵（CI test-pg job）——**黄金集 24/24 跑 PG 零回退、混沌重启 PG 验证 5xx=0 + 降级链触发、心跳负载 P99 漂移 +75.3% → +45.7%**（`performance-baseline.md` §七）
 
 ---
 
-*阶段一交付 ｜ 文档版本 v1.3（2026-11-10）*
+*阶段一交付 ｜ 文档版本 v1.4（2026-11-12）*

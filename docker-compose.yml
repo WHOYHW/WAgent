@@ -1,10 +1,21 @@
 # 校园智能体（WAgent）服务编排。
-# 当前阶段只含 Redis（缓存后端，C4）；后端/数据库容器在容器化阶段补充。
+# dev/联调运维栈（文档 20 D5）：Redis（缓存后端 C4）+ Prometheus/Grafana（可观测性）
+# + PostgreSQL 16（生产对齐：asyncpg 驱动与连接池参数真机验证）。
+# 后端本体仍在宿主机裸起（uvicorn），由 Prometheus 经 host.docker.internal 抓取 /metrics。
+# 明示用途边界：本栈是 dev/联调验证环境，不是生产部署方案（生产容器化是阶段二事项）。
 #
 # 用法：
-#   docker compose up -d          # 启动 Redis
-#   docker compose down           # 停止（不删数据卷）
+#   docker compose up -d                  # 全栈启动
+#   docker compose up -d redis            # 只起 Redis（旧行为不变）
+#   docker compose down                   # 停止（不删数据卷）
 # 后端启用 Redis：backend/.env 写 CACHE_BACKEND=redis（默认 memory，见 app/config.py）。
+# 后端启用指标：backend/.env 写 METRICS_ENABLED=true（默认 false；门控关时
+# prometheus 的 wagent target 持续 DOWN，属预期，开启后自动恢复无需改配置）。
+# 后端切 PG 对齐：backend/.env 写 DB_URL=postgresql+asyncpg://wagent:wagent@localhost:5432/wagent
+# （DB_URL_SYNC=postgresql://wagent:wagent@localhost:5432/wagent，alembic 用）。
+# 注意：宿主机已装有本机 PostgreSQL（5432）时与本服务端口冲突——O4 真机演练
+# 即用本机 PG 18（角色 wagent/wagent + 库 wagent/wagent_test），测试双方言开关
+# 见 tests/conftest.py（TEST_DB=pg）。
 
 services:
   redis:
@@ -24,5 +35,73 @@ services:
     #   - redis-data:/data
     # command: ["redis-server", "--appendonly", "yes"]
 
-# volumes:
-#   redis-data:
+  # ---- 可观测性（文档 20 D5 + O2）----
+  prometheus:
+    # dev 栈版本钉 v3.2.1（仓库网络验证不通时的保守钉法），可按需上调
+    image: prometheus/prometheus:v3.2.1
+    container_name: agent-prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+    volumes:
+      # 抓取配置 + 告警规则版本化入库（ops/prometheus/），改配置即改仓库
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+
+  # 告警路由 → 企微机器人（O2；url_file 读 ops/alertmanager/wecom_url.txt，
+  # 该文件含密钥不入库——先按模板创建它，再起本服务）
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: agent-alertmanager
+    ports:
+      - "9093:9093"
+    restart: unless-stopped
+    volumes:
+      - ./ops/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./ops/alertmanager/templates:/etc/alertmanager/templates:ro
+      - ./ops/alertmanager/wecom_url.txt:/etc/alertmanager/secrets/wecom_url:ro
+    depends_on:
+      - prometheus
+
+  grafana:
+    # dev 栈版本钉 11.5.2，可按需上调；dashboard JSON 随 O2 版本化进 ops/grafana/
+    image: grafana/grafana:11.5.2
+    container_name: agent-grafana
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    environment:
+      # dev 栈免登录只读（匿名 Viewer）；改看板必须走 dashboard-as-code 回填仓库（文档 20 O2）
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      # 数据源 provisioning 版本化入库（ops/grafana/provisioning/）
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+  # ---- 生产对齐（文档 20 D4/D5）：PG 16 承载 asyncpg 驱动与连接池参数真机验证 ----
+  postgres:
+    image: postgres:16-alpine
+    container_name: agent-postgres
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wagent
+      POSTGRES_PASSWORD: wagent    # dev-only 凭证，生产走密钥管理，禁用本值
+      POSTGRES_DB: wagent
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wagent -d wagent"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+volumes:
+  prometheus-data:
+  grafana-data:
+  postgres-data:
