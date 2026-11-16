@@ -105,8 +105,8 @@ class KbChunk(IdMixin, Base):
       确定性生成（整页删除粒度），section_idx 为切块器输出的页内序号；
     - BLOB 存 float32 向量（D2：numpy 暴力余弦，不上向量库），None = 尚未向量化；
     - provenance 按块冗余（denormalized）：检索命中行自带全部溯源信息，免 join；
-    - FTS5 虚表 kb_chunk_fts（trigram，external content 模式）由迁移 0005 的
-      原生 SQL 建，不进 ORM 元数据，INSERT/UPDATE/DELETE 由触发器同步。
+    - 全文检索（O4 D6）：应用层 BM25 纯函数从行数据懒加载索引，无虚表无触发器
+      （原 FTS5 kb_chunk_fts 已随迁移 0006 退役）。
     """
 
     __tablename__ = "kb_chunk"

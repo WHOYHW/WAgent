@@ -1,11 +1,10 @@
 """知识库检索包（M-KB，K3 v1.4：契约 + 切块 + 表模型 + 检索内核 + 真机档 embedder）。
 
-模块地图（文档 18）：
+模块地图（文档 18；O4 BM25 化后 fts.py 已退役，全文路为应用层纯函数，D6）：
 - schemas.py   契约（KbDocMeta/KbHit/KbSearch*/RetrievalMode/KbRetrievalResult/make_doc_id）
 - chunking.py  切块三策略纯函数（by_clause/by_heading/by_qa + fixed 滑窗回退）
-- fts.py       FTS5 虚表 DDL 单一事实源（迁移 0005 与测试夹具共用）
 - embedder.py  EmbeddingClient 协议 + FakeEmbedder 桩 + ArkEmbeddingClient 真机档（v1.4）
-- retriever.py 混合检索内核：FTS5-trigram + numpy 向量路 → RRF → 阈值门
+- retriever.py 混合检索内核：应用层 BM25（3-gram AND）+ numpy 向量路 → RRF → 阈值门
 - ingest.py    抓取 → 清洗 → 切块 → 向量化 → 落库 CLI（K3 ingest 步）
 - faq_export.py handoff → FAQ 候选只读导出 CLI（K6 回流线，文档 11 §4.1 M/N）
 """
@@ -26,8 +25,14 @@ from .embedder import (
     EmbeddingNotConfiguredError,
     FakeEmbedder,
 )
-from .fts import KB_FTS_TABLE_DDL, KB_FTS_TRIGGER_DDLS
-from .retriever import CANDIDATE_POOL, TRIGRAM_MIN_CHARS, HybridRetriever, Retriever
+from .retriever import (
+    Bm25Index,
+    CANDIDATE_POOL,
+    TRIGRAM_MIN_CHARS,
+    HybridRetriever,
+    Retriever,
+    ngram_tokens,
+)
 from .schemas import (
     KbDocMeta,
     KbHit,
@@ -39,12 +44,11 @@ from .schemas import (
 )
 
 __all__ = [
+    "Bm25Index",
     "CANDIDATE_POOL",
     "CHUNK_DEFAULT_MAX_CHARS",
     "CHUNK_DEFAULT_OVERLAP",
     "FAKE_EMBED_DIM",
-    "KB_FTS_TABLE_DDL",
-    "KB_FTS_TRIGGER_DDLS",
     "ArkEmbeddingClient",
     "EmbeddingCallError",
     "EmbeddingClient",
@@ -64,4 +68,5 @@ __all__ = [
     "by_heading",
     "by_qa",
     "make_doc_id",
+    "ngram_tokens",
 ]

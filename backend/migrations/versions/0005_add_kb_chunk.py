@@ -1,11 +1,14 @@
-"""知识库分块表 kb_chunk + FTS5-trigram 虚表（文档 18 §三 v1.2，K1）。
+"""知识库分块表 kb_chunk（文档 18 §三 v1.2，K1）。
 
-- kb_chunk：唯一约束 (doc_id, section_idx)，BLOB 向量列（D2），provenance 按块冗余；
-- kb_chunk_fts：FTS5 external content 虚表（trigram tokenizer）+ AFTER
-  INSERT/DELETE/UPDATE 三触发器同步——原生 SQL 由 app/kb/fts.py 单源提供
-  （v1.3 裁决⑦：K2 检索单测夹具与迁移共用同一 DDL，消复制漂移）；
-- 方言守卫：FTS5/trigram 为 SQLite 专有，PG（生产目标库）跳过虚表与触发器只建表，
-  PG 全文检索方案推迟立项（文档 18 v1.3 裁决⑥），切 PG 前另裁决。
+O4 BM25 化（文档 20 §3.6 D6）：FTS5 虚表与同步触发器已从本迁移退役——
+全文检索改为应用层 BM25 纯函数（retriever 统一语料键懒加载），检索内核
+DB 方言无关。历史说明：本迁移 v1.3 之前曾携带方言守卫（SQLite 建 FTS5
+external content 虚表 + 三触发器），由 0006_drop_kb_fts 清理退役。
+
+改历史迁移的正当性（D6 论证）：项目零生产库消费者，alembic_version 只存在
+于本地 dev 库与 CI 临时库；已应用过的库不会重跑本迁移。
+
+- kb_chunk：唯一约束 (doc_id, section_idx)，BLOB 向量列（D2），provenance 按块冗余。
 
 Revision ID: 0005_add_kb_chunk
 Revises: 0004_audit_log_attribution
@@ -15,8 +18,6 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
-
-from app.kb.fts import KB_FTS_TABLE_DDL, KB_FTS_TRIGGER_DDLS
 
 revision = "0005_add_kb_chunk"
 down_revision = "0004_audit_log_attribution"
@@ -48,19 +49,7 @@ def upgrade() -> None:
     )
     op.create_index("idx_kb_chunk_doc", "kb_chunk", ["doc_id"])
 
-    # 方言守卫：SQLite 建 FTS5 虚表 + 同步触发器；PG 跳过（v1.3 裁决⑥：PG 方案推迟立项）。
-    bind = op.get_bind()
-    if bind.dialect.name == "sqlite":
-        op.execute(KB_FTS_TABLE_DDL)
-        for _, ddl in KB_FTS_TRIGGER_DDLS:
-            op.execute(ddl)
-
 
 def downgrade() -> None:
-    bind = op.get_bind()
-    if bind.dialect.name == "sqlite":
-        for name, _ in KB_FTS_TRIGGER_DDLS:
-            op.execute(f"DROP TRIGGER IF EXISTS {name}")
-        op.execute("DROP TABLE IF EXISTS kb_chunk_fts")
     op.drop_index("idx_kb_chunk_doc", table_name="kb_chunk")
     op.drop_table("kb_chunk")

@@ -22,13 +22,23 @@ from .orm import Base
 
 
 def make_engine(url: str | None = None, **kwargs) -> AsyncEngine:
-    """构建异步引擎。测试可传 ``sqlite+aiosqlite:///:memory:`` + StaticPool。"""
+    """构建异步引擎。测试可传 ``sqlite+aiosqlite:///:memory:`` + StaticPool。
+
+    D4（文档 20）：仅池化后端（非 sqlite url）透传连接池参数与 ``pool_pre_ping``
+    ——每次取连接轻量探活自愈断连（O4 混沌演练：PG 重启后池内旧连接自动失效
+    重建，请求侧无感）。SQLite 开发态不透传（池参数对 sqlite 语义不符，内存库
+    StaticPool 更是冲突）。
+    """
     target = url or settings.db_url
     if target.startswith("sqlite") and ":memory:" in target:
         from sqlalchemy.pool import StaticPool
 
         kwargs.setdefault("poolclass", StaticPool)
         kwargs.setdefault("connect_args", {"check_same_thread": False})
+    elif not target.startswith("sqlite"):
+        kwargs.setdefault("pool_size", settings.db_pool_size)
+        kwargs.setdefault("max_overflow", settings.db_max_overflow)
+        kwargs.setdefault("pool_pre_ping", True)
     return create_async_engine(target, **kwargs)
 
 

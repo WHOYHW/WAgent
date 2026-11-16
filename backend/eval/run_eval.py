@@ -27,13 +27,13 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 from app.cache import TTLCache
 from app.config import Settings
 from app.conversation import SessionStore
 from app.db import make_engine
-from app.kb import KB_FTS_TABLE_DDL, KB_FTS_TRIGGER_DDLS, FakeEmbedder, HybridRetriever, make_doc_id
+from app.kb import FakeEmbedder, HybridRetriever, make_doc_id
 from app.llm.adapter import ArkLLMClient
 from app.orchestrator import EventType, LLMChunk, Orchestrator, ToolCallRequest
 from app.orm import AuditLog, Base, KbChunk
@@ -286,9 +286,20 @@ def build_script(case: Case) -> list[list[LLMChunk]]:
 
 @asynccontextmanager
 async def make_db():
-    """函数级内存库（对齐 tests/conftest.py 的 db 夹具）。"""
-    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    """函数级库（对齐 tests/conftest.py 的 db 夹具）。
+
+    O4 双方言（文档 20 §3.6.4）：默认内存 SQLite；``EVAL_DB_URL`` 覆盖后跑在
+    指定库上（如 PG 生产对齐档：postgresql+asyncpg://wagent:wagent@localhost:5432/
+    wagent_test）——黄金集 24/24 在目标生产库上零回退的最有分量验证。
+    """
+    import os
+
+    url = os.environ.get("EVAL_DB_URL") or "sqlite+aiosqlite:///:memory:"
+    engine = make_engine(url)
     async with engine.begin() as conn:
+        if not (url.startswith("sqlite") and ":memory:" in url):
+            # 非 sqlite 内存库（文件 SQLite / PG）先清残留表——常驻库函数级隔离
+            await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -315,14 +326,6 @@ _KB_CLAUSE = (
     "转专业申请于每学期第二周提交。"
 )
 _KB_URL = "https://jwc.hnist.cn/gzzd/xjgl.htm"
-
-
-async def _ensure_kb_fts(db) -> None:
-    """建 FTS 虚表 + 触发器（单源 DDL，迁移 0005 同款）。"""
-    await db.execute(text(KB_FTS_TABLE_DDL))
-    for _, ddl in KB_FTS_TRIGGER_DDLS:
-        await db.execute(text(ddl))
-    await db.commit()
 
 
 async def _preload_kb(db) -> None:
@@ -378,10 +381,6 @@ async def run_case(case: Case, *, live: bool) -> dict:
     lib = EvalLibAdapter(case.stub_setup.lib)
     async with make_db() as db:
         settings = _settings(live, case)
-        if settings.kb_enabled:
-            # FTS 虚表独立于语料行（内存库 create_all 不建虚表；空库诚实用例
-            # 也必须有表，否则 FTS 查询直接 OperationalError）
-            await _ensure_kb_fts(db)
         if case.stub_setup.kb_corpus:
             await _preload_kb(db)
         store = SessionStore(db, settings)

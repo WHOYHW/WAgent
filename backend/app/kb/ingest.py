@@ -1,5 +1,8 @@
 """入库管线 CLI（文档 18 §三 v1.6，K5）：种子 YAML → 抓取 → 博达正文提取 →
-K1 切块 → embedding → 单事务落库（业务表 + FTS5 触发器同步 + corpus_version 标记）。
+K1 切块 → embedding → 单事务落库（业务表 + corpus_version 标记）。
+
+O4 BM25 化（文档 20 D6）：FTS5 虚表与同步触发器已退役，落库只剩业务行，
+全文索引在检索时从行数据懒加载重建（retriever 统一语料键）。
 
     python -m app.kb.ingest --seed kb_seed/jwc_seed.yaml           # 真机档（网络 + 方舟）
     python -m app.kb.ingest --seed <yaml> --dry-run                # 只抓取+提取+切块+报告，不落库
@@ -34,7 +37,7 @@ from typing import Literal
 import httpx
 import numpy as np
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings
@@ -44,7 +47,6 @@ from ..logging_util import get_logger
 from ..orm import Base, KbChunk
 from .chunking import by_clause, by_heading, by_qa
 from .embedder import ArkEmbeddingClient, EmbeddingClient, FakeEmbedder
-from .fts import KB_FTS_TABLE_DDL, KB_FTS_TRIGGER_DDLS
 from .schemas import make_doc_id
 
 logger = get_logger("kb")
@@ -220,24 +222,6 @@ def page_content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-async def _ensure_kb_fts(session: AsyncSession) -> None:
-    """幂等 ensure FTS 虚表 + 三触发器（内存库/新库防御性自建，SQLite 专有）。
-
-    迁移 0005 已建的库此处零操作（sqlite_master 先查后建）；对齐 K4
-    空库用例教训：``Base.metadata.create_all`` 建不出虚表。
-    """
-    dialect = session.bind.dialect.name if session.bind is not None else ""
-    if dialect != "sqlite":
-        return  # PG 无 FTS5（迁移 0005 同守卫），全文检索方案另立项
-    master = (await session.execute(text("SELECT name FROM sqlite_master"))).scalars().all()
-    names = set(master)
-    if "kb_chunk_fts" not in names:
-        await session.execute(text(KB_FTS_TABLE_DDL))
-    for trigger_name, ddl in KB_FTS_TRIGGER_DDLS:
-        if trigger_name not in names:
-            await session.execute(text(ddl))
-
-
 async def run_ingest(
     session: AsyncSession,
     entries: list[SeedEntry],
@@ -391,10 +375,9 @@ async def _amain(args: argparse.Namespace) -> int:
     engine = make_engine(args.db)  # 缺省 settings.db_url
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
-        async with engine.begin() as conn:  # 建表（幂等）+ FTS ensure 在同连接
+        async with engine.begin() as conn:  # 建表（幂等）
             await conn.run_sync(Base.metadata.create_all)
         async with factory() as session:
-            await _ensure_kb_fts(session)
             report = await run_ingest(
                 session, entries,
                 settings=settings, embedder=embedder,

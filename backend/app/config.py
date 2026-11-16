@@ -136,11 +136,29 @@ class Settings(BaseSettings):
     # 期望向量维度：None=不校验只报告实际维度；配置时全批维度必须一致且等于
     # 该值（--live 冒烟判据 + 入口防脏，检索内核矩阵加载降级是第二道兜底）
     kb_embedding_dim: int | None = None
+    # BM25 纯函数检索参数（文档 20 D6，O4）：经典默认值；千级语料无调优需求，
+    # 进配置只为公式可测可调不发版。
+    kb_bm25_k1: float = 1.5
+    kb_bm25_b: float = 0.75
 
     # ---- MCP 服务暴露（文档 19 §二 D4）----
     # 总门控：False 时 /mcp 不挂载、stdio 入口拒绝启动（镜像 kb_enabled 的 D5 哲学：
     # 能力上线是运营决策，不是代码合并的副作用）。
     mcp_enabled: bool = False
+
+    # ---- 可观测性与运维栈（文档 20 §四）----
+    # D1：Prometheus 拉模式指标端点。False 时 /metrics 不挂载（默认零行为变化，
+    # 镜像 kb/mcp 门控哲学）；ops 运维栈 .env 显式 METRICS_ENABLED=true。
+    metrics_enabled: bool = False
+    # D2：OTLP 端点（分布式追踪阶段二缓行，仅占位）；None=关，沿用懒配置文化
+    # （llm_api_key / edu_api_token 同款），阶段二裁决落地时配置面已就绪。
+    otlp_endpoint: str | None = None
+
+    # ---- 数据库连接池（文档 20 §二 D4，O4 消费）----
+    # 仅池化后端（生产 PostgreSQL）透传 create_async_engine；SQLite 开发态不透传
+    # （池参数对 sqlite 语义不符，内存库 StaticPool 冲突）。
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
 
     @property
     def is_dev(self) -> bool:
