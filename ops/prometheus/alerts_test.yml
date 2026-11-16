@@ -1,0 +1,135 @@
+# WAgent 告警确定性单测（文档 20 §5.2 / O2 验证方法一）。
+# promtool 官方告警单测框架：喂构造的样本序列，断言告警按预期触发/不触发
+# ——「告警也要可测」，本文件进 CI（ci.yml promtool 步骤）。
+# 运行：promtool test rules alerts_test.yml（rule_files 相对测试文件解析）。
+# 注意：期望注解与 alerts.yml 注解逐字节一致（注解刻意静态化，无 $value 模板）。
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ---- A1 红线拦截率环比突增 ----
+  # 触发：前 30 分钟零拦截（基线 0），随后每分钟 +30（5m 速率 0.5/s ≫ 静默下限）
+  - interval: 1m
+    name: redline spike fires
+    input_series:
+      - series: 'wagent_redline_total{rule="R1_终局性结论"}'
+        values: '0x30 0+30x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: WagentRedlineSpike
+        exp_alerts:
+          - exp_labels:
+              alertname: WagentRedlineSpike
+              severity: critical
+            exp_annotations:
+              summary: "红线拦截率突增：疑似提示词注入攻击或词表误伤"
+              description: "当前 5 分钟红线拦截速率超过 30 分钟前基线的 2 倍。排查：① 查 audit_log 最近 redline_block 记录的输入形态，判断是否注入攻击；② 若为正常话术被拦，检查红线词表是否误伤（词表调整需人工评审）。"
+
+  # 不触发：基线稳定（当前速率 = 基线速率，环比比值 = 1，不满足 > 2 倍）
+  - interval: 1m
+    name: redline steady does not fire
+    input_series:
+      - series: 'wagent_redline_total{rule="R1_终局性结论"}'
+        values: '0+2x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: WagentRedlineSpike
+        exp_alerts: []
+
+  # ---- A2 llm_unavailable 比例 ----
+  # 触发：第 5 分钟起每分钟 +4 次失败（0.067/s），轮次每分钟 +10（0.167/s）→ 比例 0.4 > 0.2
+  - interval: 1m
+    name: llm unavailable fires
+    input_series:
+      - series: 'wagent_llm_stream_errors_total'
+        values: '0x5 0+4x40'
+      - series: 'wagent_chat_turns_total{blocked="false",fused="false"}'
+        values: '0+10x45'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: WagentLLMUnavailableHigh
+        exp_alerts:
+          - exp_labels:
+              alertname: WagentLLMUnavailableHigh
+              severity: critical
+            exp_annotations:
+              summary: "llm_unavailable 比例超 20%：LLM 供应商异常"
+              description: "10 分钟窗口内 LLM 流失败占对话轮次比例超过 20%。排查：① 方舟账号余额/配额（2026-11-09 欠费事故同款信号）；② 适配器日志 llm_first_request_failed；③ 供应商状态页。"
+
+  # 不触发：零失败（比例恒 0）
+  - interval: 1m
+    name: llm healthy does not fire
+    input_series:
+      - series: 'wagent_llm_stream_errors_total'
+        values: '0x45'
+      - series: 'wagent_chat_turns_total{blocked="false",fused="false"}'
+        values: '0+10x45'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: WagentLLMUnavailableHigh
+        exp_alerts: []
+
+  # ---- A3 单工具降级率 ----
+  # 触发：降级 0.333/s，调用 0.5/s → 降级率 0.667 > 0.5，流量 0.5 > 0.005 下限
+  - interval: 1m
+    name: tool degrade fires
+    input_series:
+      - series: 'wagent_degrade_total{tool="timetable_query",status="stale_cache"}'
+        values: '0+20x60'
+      - series: 'wagent_tool_calls_total{tool="timetable_query",result="ok"}'
+        values: '0+30x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WagentToolDegradeHigh
+        exp_alerts:
+          - exp_labels:
+              alertname: WagentToolDegradeHigh
+              severity: warning
+              tool: timetable_query
+            exp_annotations:
+              summary: "工具降级率超 50%"
+              description: "10 分钟窗口内该工具降级（stale_cache/unavailable/write_failed）占比超过 50%。排查源系统健康度与降级链路 is_stale 免责文案是否正常透出。"
+
+  # ---- A4 kb 语料缺口 ----
+  # 触发：检索每分钟 +30（0.5/s > 0.02 下限），命中恒 0 → 平均命中 0 < 0.1
+  - interval: 1m
+    name: kb zero hit fires
+    input_series:
+      - series: 'wagent_kb_search_total{mode="hybrid"}'
+        values: '0+30x60'
+      - series: 'wagent_kb_hits_total{mode="hybrid"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: WagentKbZeroHit
+        exp_alerts:
+          - exp_labels:
+              alertname: WagentKbZeroHit
+              severity: warning
+            exp_annotations:
+              summary: "kb 平均命中块数低于 0.1：疑似语料缺口"
+              description: "30 分钟窗口内 kb_search 平均每次检索命中的块数过低（阈值 0.1）。触发 K7 语料回流线：从 faq_export 候选与工单沉淀补充语料后重新 ingest。"
+
+  # ---- A5 首字延迟 P99 超 SLO ----
+  # 触发：直方图桶 le=1 速率 1/s、le=10 速率 100/s → P99 = 1 + 98/99*9 ≈ 9.91 > 8
+  - interval: 1m
+    name: first token p99 breach fires
+    input_series:
+      - series: 'wagent_llm_first_token_seconds_bucket{le="1.0"}'
+        values: '0+60x40'
+      - series: 'wagent_llm_first_token_seconds_bucket{le="10.0"}'
+        values: '0+6000x40'
+      - series: 'wagent_llm_first_token_seconds_bucket{le="+Inf"}'
+        values: '0+6000x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WagentFirstTokenP99Breach
+        exp_alerts:
+          - exp_labels:
+              alertname: WagentFirstTokenP99Breach
+              severity: warning
+            exp_annotations:
+              summary: "SSE 首字延迟 P99 超 SLO（8s）"
+              description: "10 分钟窗口首字延迟 P99 超过 8 秒。排查：LLM 供应商延迟、网络链路、SSE 缓冲（X-Accel-Buffering）。"

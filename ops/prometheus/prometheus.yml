@@ -1,0 +1,28 @@
+# Prometheus 抓取配置（文档 20 D5；volume 挂载进容器 /etc/prometheus/prometheus.yml）。
+# 后端在宿主机裸起：容器内经 host.docker.internal 回访宿主 8000 端口。
+# METRICS_ENABLED=false（默认）时 /metrics 404，wagent target 持续 DOWN——属预期，
+# 门控开启后自动恢复，无需改本文件（见 app/config.py 与文档 20 D1）。
+# O2：告警规则文件 + Alertmanager 接线（容器内经服务名 alertmanager:9093）。
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # Prometheus 自监控（栈自身健康可见）
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # WAgent 后端（宿主机 uvicorn；metrics_enabled=true 时出数据）
+  - job_name: wagent
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8000"]

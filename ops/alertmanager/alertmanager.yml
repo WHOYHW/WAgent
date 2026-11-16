@@ -1,0 +1,24 @@
+# Alertmanager → 企微机器人（文档 20 O2；告警通道零新基建——复用企微群机器人
+# webhook，与 push_wecom_webhook_url 同一形态：一个含 key 的完整 webhook URL）。
+# URL 不入库（含密钥）：本地放 ops/alertmanager/wecom_url.txt（已进 .gitignore），
+# 经 volume 挂到 /etc/alertmanager/secrets/wecom_url，alertmanager 以 url_file 读取。
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: wecom
+  group_by: ["alertname"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 2h
+
+receivers:
+  - name: wecom
+    wecom_configs:
+      - url_file: /etc/alertmanager/secrets/wecom_url
+        send_resolved: true
+        title: '{{ template "wagent.wecom.title" . }}'
+        message: '{{ template "wagent.wecom.message" . }}'
+
+templates:
+  - /etc/alertmanager/templates/wecom.tmpl

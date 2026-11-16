@@ -1,0 +1,13 @@
+# Grafana 数据源 provisioning（文档 20 D5；volume 挂载 /etc/grafana/provisioning）。
+# uid 固定（wagent-prometheus）：dashboard JSON 按该 uid 引用数据源，
+# provisioning 自动加载零手工配置。dashboard provider 见 ../dashboards/provider.yml。
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: wagent-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false

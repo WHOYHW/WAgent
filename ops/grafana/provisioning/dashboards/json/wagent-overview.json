@@ -1,0 +1,168 @@
+{
+  "id": null,
+  "uid": "wagent-overview",
+  "title": "WAgent 运营总览",
+  "tags": ["wagent"],
+  "schemaVersion": 40,
+  "version": 1,
+  "editable": false,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "browser",
+  "description": "O1 指标词表对应的核心面板（文档 20 §3.1 v1.1）：轮次三态 / 工具延迟 / 降级率 / kb 命中 / 首字延迟分布 / HTTP 流量",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "轮次三态（5m 速率）——正常 / 红线拦截 / 熔断",
+      "datasource": { "type": "prometheus", "uid": "wagent-prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "ops", "custom": { "fillOpacity": 35, "stacking": { "mode": "normal" } } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum"] }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(wagent_chat_turns_total{blocked=\"false\",fused=\"false\"}[5m]))",
+          "legendFormat": "正常轮次"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(wagent_chat_turns_total{blocked=\"true\"}[5m]))",
+          "legendFormat": "红线拦截"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(wagent_chat_turns_total{fused=\"true\"}[5m]))",
+          "legendFormat": "预算熔断"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "工具延迟（P50 / P99，10m）",
+      "datasource": { "type": "prometheus", "uid": "wagent-prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "custom": { "fillOpacity": 10 } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["max"] }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum by (le, tool) (rate(wagent_tool_latency_seconds_bucket[10m])))",
+          "legendFormat": "{{tool}} P99"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.5, sum by (le, tool) (rate(wagent_tool_latency_seconds_bucket[10m])))",
+          "legendFormat": "{{tool}} P50"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "工具降级率（10m，分工具）——> 0.5 触发 WagentToolDegradeHigh",
+      "datasource": { "type": "prometheus", "uid": "wagent-prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 9 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.5 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"] }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tool) (rate(wagent_degrade_total{status=~\"stale_cache|unavailable|write_failed\"}[10m])) / clamp_min(sum by (tool) (rate(wagent_tool_calls_total[10m])), 1e-6)",
+          "legendFormat": "{{tool}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "kb 平均命中块数（30m）——< 0.1 触发 WagentKbZeroHit（语料缺口）",
+      "datasource": { "type": "prometheus", "uid": "wagent-prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 9 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 0.1 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"] }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(wagent_kb_hits_total[30m])) / clamp_min(sum(rate(wagent_kb_search_total[30m])), 1e-6)",
+          "legendFormat": "平均命中块数"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "SSE 首字延迟分布（P50 / P99，10m）——P99 > 8s 触发 SLO 告警",
+      "datasource": { "type": "prometheus", "uid": "wagent-prometheus" },
+      "gridPos": { "h": 9, "w": 16, "x": 0, "y": 18 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 8 } ] },
+          "custom": { "fillOpacity": 10, "thresholdsStyle": { "mode": "line" } }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["max", "lastNotNull"] }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(wagent_llm_first_token_seconds_bucket[10m])))",
+          "legendFormat": "P99（SLO 8s）"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(wagent_llm_first_token_seconds_bucket[10m])))",
+          "legendFormat": "P50"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "LLM 流失败与 HTTP 流量（5m 速率）",
+      "datasource": { "type": "prometheus", "uid": "wagent-prometheus" },
+      "gridPos": { "h": 9, "w": 8, "x": 16, "y": 18 },
+      "fieldConfig": {
+        "defaults": { "unit": "ops", "custom": { "fillOpacity": 10 } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"] }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(wagent_llm_stream_errors_total[5m]))",
+          "legendFormat": "llm 流失败"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(wagent_http_requests_total{route=\"/agent/chat\"}[5m]))",
+          "legendFormat": "chat QPS"
+        }
+      ]
+    }
+  ]
+}

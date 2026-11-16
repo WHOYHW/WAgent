@@ -1,0 +1,15 @@
+# Grafana dashboard provider（文档 20 O2，dashboard-as-code 裁决）：
+# JSON 版本化入库，provisioning 自动加载；禁止 UI 手改保存（改完导出回填仓库）。
+apiVersion: 1
+
+providers:
+  - name: wagent
+    orgId: 1
+    folder: WAgent
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards/json
+      foldersFromFilesStructure: false

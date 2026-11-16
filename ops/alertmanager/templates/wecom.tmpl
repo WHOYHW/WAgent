@@ -1,0 +1,10 @@
+# Alertmanager → 企微消息模板（文档 20 O2）。
+# 企微 markdown 消息：标题 = 状态 + 告警名；正文 = 逐条 summary/description +
+# 关键标签。定义名与 alertmanager.yml 的 title/message 引用一致。
+{{ define "wagent.wecom.title" }}[WAgent告警] {{ .Status | toUpper }}: {{ .CommonLabels.alertname }}{{ end }}
+
+{{ define "wagent.wecom.message" }}{{ range .Alerts }}**{{ .Annotations.summary }}**
+{{ .Annotations.description }}
+> 告警名: {{ .Labels.alertname }} / 级别: {{ .Labels.severity }}{{ with .Labels.tool }} / 工具: {{ . }}{{ end }}
+> 状态: {{ .Status }} / 触发时间: {{ .StartsAt.Format "2006-01-02 15:04:05" }}
+{{ end }}{{ end }}
