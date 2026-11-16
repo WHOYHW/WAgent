@@ -1,34 +1,37 @@
-"""K2 检索内核单测（文档 18 §四 v1.3，AC-18b，零网络）。
+"""K2 检索内核单测（文档 18 §四 v1.4 / 文档 20 §3.6 D6，AC-18b，零网络）。
 
 覆盖四态模式 + 内核性质：
 1. hybrid 双路融合序、AC-18b fixture 语料逐条断言（FakeEmbedder 注入）；
 2. vector_only：<3 字短查询纯向量兜底；fts_only：embedder 抛错 / 未配置 / 维度不一致降级；
 3. 内核性质：确定性（同查询必同结果）、RRF 数学性质、阈值门截断、空库不抛、
-   MATCH 语法注入转义、矩阵缓存键变自动失效（ingest 后零通知重载）。
+   任意输入不抛（纯函数无 SQL 面）、缓存键变自动失效（ingest 后零通知重载）；
+4. BM25 纯函数（D6）：n-gram 分词性质、AND 匹配语义、BM25 分数精确断言。
 
-夹具：内存 SQLite + Base.metadata.create_all + app/kb/fts.py 单源 DDL
-（FTS 虚表不进 ORM 元数据，须手动建；与迁移 0005 共用同一常量）。
+夹具：双方言测试库（conftest.test_db_url）+ Base.metadata.create_all。
+O4 后无 FTS 虚表——全文索引由 retriever 从行数据懒加载重建。
 """
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 
 import numpy as np
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, text
+from conftest import resolve_test_db_url
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.db import make_engine
 from app.kb import (
     FAKE_EMBED_DIM,
-    KB_FTS_TABLE_DDL,
-    KB_FTS_TRIGGER_DDLS,
+    Bm25Index,
     FakeEmbedder,
     HybridRetriever,
     RetrievalMode,
+    ngram_tokens,
 )
 from app.orm import Base, KbChunk
 
@@ -77,17 +80,56 @@ async def _add_chunk(
 
 @pytest_asyncio.fixture
 async def kb_session():
-    """内存库 + FTS 虚表（单源 DDL）：FTS5 虚表不进 ORM 元数据须手动建。"""
-    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    """双方言测试库：O4 D6 后无 FTS 虚表，全文索引由 retriever 懒加载。"""
+    url = resolve_test_db_url()
+    engine = make_engine(url)
     async with engine.begin() as conn:
+        if not url.startswith("sqlite"):
+            await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(text(KB_FTS_TABLE_DDL))
-        for _, ddl in KB_FTS_TRIGGER_DDLS:
-            await conn.execute(text(ddl))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
         yield session
     await engine.dispose()
+
+
+# ---- BM25 纯函数（D6）：分词 / AND 匹配 / 分数精确断言 ----
+
+
+def test_ngram_tokens_properties():
+    assert ngram_tokens("ab") == []  # <3 字符必空（TRIGRAM_MIN_CHARS 契约同源）
+    assert ngram_tokens("abc") == ["abc"]
+    assert ngram_tokens("abcd") == ["abc", "bcd"]  # 滑窗
+    assert ngram_tokens("转专业条件") == ["转专业", "专业条", "业条件"]  # CJK 按字符切
+
+
+def test_bm25_index_and_semantics_and_exact_score():
+    """AND 语义 + BM25 分数手工核算：两文档（dl=3/5），查询单 token。"""
+    idx = Bm25Index.build(
+        [1, 2],
+        [ngram_tokens("转专业条件"), ngram_tokens("图书馆开放时间")],
+    )
+    # AND：部分 token 命中不进候选
+    assert idx.search({"专业条", "图书馆"}, k1=1.5, b=0.75, limit=20) == []
+    # 全 token 命中进候选，两路查询同结果
+    assert idx.search({"专业条"}, k1=1.5, b=0.75, limit=20) == [1]
+    assert idx.search(set(ngram_tokens("转专业条件")), k1=1.5, b=0.75, limit=20) == [1]
+    # 分数手工核算：N=2, df=1 → idf = ln(1+(2-1+0.5)/(1+0.5)) = ln 2；
+    # doc1: tf=1, dl=3, avgdl=4 → norm = k1(1-b+b·dl/avgdl) = 1.5×0.8125 = 1.21875
+    idf = math.log(2.0)
+    tf = idx.doc_tfs[0].get("专业条")
+    assert tf == 1 and idx.doc_lens[0] == 3 and idx.avgdl == 4.0 and idx.df["专业条"] == 1
+    norm = 1.5 * (1.0 - 0.75 + 0.75 * idx.doc_lens[0] / idx.avgdl)
+    assert idf * tf * 2.5 / (tf + norm) == pytest.approx(0.78106, rel=1e-4)  # 逐项核对
+    assert idx.df["图书馆"] == 1  # 两文档 token 集无重叠（中文 3-gram 稀疏性）
+
+
+def test_bm25_index_deterministic_tie_break_and_limit():
+    """同分平局按 id 升序（确定性）；limit 截断。"""
+    tokens = ngram_tokens("转专业条件")
+    idx = Bm25Index.build([7, 3, 5], [tokens, list(tokens), list(tokens)])
+    assert idx.search(set(tokens), k1=1.5, b=0.75, limit=20) == [3, 5, 7]
+    assert idx.search(set(tokens), k1=1.5, b=0.75, limit=2) == [3, 5]
 
 
 # ---- AC-18b：hybrid 双路 + fixture 逐条断言 ----
@@ -256,8 +298,8 @@ async def test_empty_db_returns_empty_no_raise(kb_session):
     assert result.mode is RetrievalMode.HYBRID  # 向量路合法空（语料零向量）
 
 
-async def test_stale_cache_id_skipped_not_crash(kb_session):
-    """矩阵缓存 id 已不在库中（删非最大 id 时缓存键不变）→ 跳过该块，不抛 KeyError。"""
+async def test_delete_invalidates_cache_via_count_key(kb_session):
+    """COUNT(*) 统一语料键：删非最大 id 且无新增也触发缓存重建（原 FTS 时代键盲区）。"""
     await _add_chunk(
         kb_session, content="转专业条件说明", embedding=await _embed_bytes("转专业条件说明")
     )  # id=1
@@ -267,17 +309,17 @@ async def test_stale_cache_id_skipped_not_crash(kb_session):
         title="奖助学金评定",
         content="奖助学金每学年评定一次",
         embedding=await _embed_bytes("奖助学金每学年评定一次"),
-    )  # id=2（MAX(id)，删除 id=1 后缓存键不变）
+    )  # id=2（MAX(id)，删除 id=1 后 MAX 不变但 COUNT 变）
     retriever = HybridRetriever(Settings(), FakeEmbedder())
     await retriever.search(kb_session, "转专业条件")  # 缓存预热：ids=[1, 2]
 
     await kb_session.execute(delete(KbChunk).where(KbChunk.id == 1))
     await kb_session.commit()
 
-    assert retriever._cache_key == await retriever._corpus_key(kb_session)  # 键未变，缓存仍含陈旧 id
-    result = await retriever.search(kb_session, "转专业条件")  # 修复前此处 KeyError → 整体降级
-    assert isinstance(result.hits, list)
-    assert all(h.doc_id != "a" * 16 for h in result.hits)  # 陈旧 id 被跳过
+    assert retriever._cache_key != await retriever._corpus_key(kb_session)  # COUNT 变 → 键变
+    result = await retriever.search(kb_session, "转专业条件")  # 键变触发重建
+    assert retriever._cache_key == await retriever._corpus_key(kb_session)
+    assert all(h.doc_id != "a" * 16 for h in result.hits)  # 陈旧 id 不再出现
     assert result.hits  # 在库的 id=2 正常返回
 
 

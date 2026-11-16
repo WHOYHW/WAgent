@@ -1,7 +1,8 @@
-"""迁移 roundtrip 单测（文档 18 §三 v1.2，AC-18a 迁移部分，零网络）。
+"""迁移 roundtrip 单测（文档 18 §三 v1.2 / 文档 20 §3.6.2，AC-18a 迁移部分，零网络）。
 
-alembic command API 驱动临时 SQLite 文件库全链路：
-upgrade head → 插行 → 触发器同步验证（FTS MATCH）→ downgrade 0004 → 再 upgrade。
+alembic command API 驱动临时 SQLite 文件库全链路（O4 D6 后）：
+upgrade head（0006 清理 FTS）→ 插行 → downgrade 0005（0006 反向重建 FTS，
+回滚到 FTS 时代代码仍可用）→ 再 upgrade head（FTS 再次清理）。
 
 连接串经 monkeypatch settings.db_url_sync 注入（env.py 每次命令执行时读取），
 不触碰真实 campus_agent.db。
@@ -22,7 +23,7 @@ from app.config import Settings
 from app.orm import KbChunk
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-PREV_REVISION = "0004_audit_log_attribution"
+PREV_REVISION = "0005_add_kb_chunk"
 
 
 def _alembic_config() -> Config:
@@ -44,14 +45,15 @@ def test_kb_chunk_migration_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(config_module, "settings", Settings(db_url_sync=url))
     cfg = _alembic_config()
 
-    # ---- upgrade head：kb_chunk 表 + FTS5 虚表 + 三触发器 ----
+    # ---- upgrade head：kb_chunk 表在；FTS5 全套已被 0006 清理（D6 退役）----
     command.upgrade(cfg, "head")
     engine = create_engine(url)
     with engine.connect() as conn:
         tables = _table_names(conn)
-    assert "kb_chunk" in tables and "kb_chunk_fts" in tables
+    assert "kb_chunk" in tables
+    assert "kb_chunk_fts" not in tables
 
-    # ---- 插行：触发器同步进 FTS 索引（external content 模式）----
+    # ---- 插行：业务表可写（BM25 时代无触发器，纯业务行）----
     now = datetime.now(UTC)
     maker = sessionmaker(bind=engine)
     with maker() as session:
@@ -72,21 +74,16 @@ def test_kb_chunk_migration_roundtrip(tmp_path, monkeypatch):
         )
         session.commit()
 
-    with engine.connect() as conn:
-        hits = conn.execute(
-            text("SELECT rowid FROM kb_chunk_fts WHERE kb_chunk_fts MATCH '转专业'")
-        ).fetchall()
-    assert hits, "INSERT 触发器未同步 FTS 索引"
-
-    # ---- downgrade：表 + 虚表 + 触发器全部清除 ----
+    # ---- downgrade 0005：回退到 0005 状态——0006 反向重建 FTS 虚表（回滚路径实证）----
     command.downgrade(cfg, PREV_REVISION)
     with engine.connect() as conn:
         tables = _table_names(conn)
-    assert "kb_chunk" not in tables and "kb_chunk_fts" not in tables
+    assert "kb_chunk" in tables  # 0005 状态：业务表在
+    assert "kb_chunk_fts" in tables  # 0006 downgrade 重建（FTS 时代代码可用的回滚面）
 
-    # ---- 再 upgrade：roundtrip 收尾（重复执行迁移幂等可重放）----
+    # ---- 再 upgrade head：0006 清理重建物 + 0005 建表，roundtrip 幂等可重放 ----
     command.upgrade(cfg, "head")
     with engine.connect() as conn:
         tables = _table_names(conn)
-    assert "kb_chunk" in tables and "kb_chunk_fts" in tables
+    assert "kb_chunk" in tables and "kb_chunk_fts" not in tables
     engine.dispose()

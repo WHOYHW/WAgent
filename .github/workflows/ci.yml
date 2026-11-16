@@ -28,3 +28,71 @@ jobs:
       # 黄金集门禁（17 §六）：FakeLLM 档跑 20 条 → 评分（红线零容忍 + 对
       # eval/baseline.json 不回退）。--live 真机档显式 opt-in，CI 不触网。
       - run: python -m eval.run_eval && python -m eval.score
+
+  # 双方言矩阵（20 O4 §3.6.4）：同一断言集跑 PG 档——检索内核（D6 BM25）与
+  # 会话/审计存储在目标生产库上零回退的实证。库由 services postgres:16 提供。
+  test-pg:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: wagent
+          POSTGRES_PASSWORD: wagent
+          POSTGRES_DB: wagent_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wagent"
+          --health-interval 5s
+          --health-timeout 2s
+          --health-retries 10
+    env:
+      TEST_DB: pg
+      TEST_PG_URL: postgresql+asyncpg://wagent:wagent@localhost:5432/wagent_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: pytest
+
+  # 可观测性门禁（20 O2）：告警规则也要可测——promtool 官方单测框架喂构造
+  # 样本序列断言触发/不触发；alertmanager 配置与企微模板可加载；面板 JSON
+  # 可解析（预置加载无错的前置条件）。
+  ops:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: promtool check rules / config
+        run: |
+          docker run --rm -v "$PWD/ops/prometheus:/cfg" \
+            --entrypoint /bin/promtool prom/prometheus:v3.2.1 check rules /cfg/alerts.yml
+          docker run --rm -v "$PWD/ops/prometheus:/etc/prometheus" \
+            --entrypoint /bin/promtool prom/prometheus:v3.2.1 check config /etc/prometheus/prometheus.yml
+      - name: promtool test rules（告警确定性单测，含红线突增触发用例）
+        run: |
+          docker run --rm -v "$PWD/ops/prometheus:/cfg" -w /cfg \
+            --entrypoint /bin/promtool prom/prometheus:v3.2.1 test rules alerts_test.yml
+      - name: amtool check-config（alertmanager + 企微模板可加载）
+        run: |
+          docker run --rm -v "$PWD/ops/alertmanager:/etc/alertmanager" \
+            --entrypoint /bin/amtool prom/alertmanager:v0.27.0 \
+            check-config /etc/alertmanager/alertmanager.yml
+      - name: grafana 面板 JSON 可解析
+        run: |
+          python3 - <<'EOF'
+          import glob, json
+
+          paths = glob.glob("ops/grafana/provisioning/dashboards/json/*.json")
+          assert paths, "no dashboard JSON found"
+          for p in paths:
+              json.load(open(p, encoding="utf-8"))
+              print("OK", p)
+          EOF

@@ -13,16 +13,13 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 import pytest
 import pytest_asyncio
-from conftest import Services, StubEduAdapter, StubLibAdapter
-from sqlalchemy import text
+from conftest import Services, StubEduAdapter, StubLibAdapter, resolve_test_db_url
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.cache import TTLCache
 from app.config import Settings
 from app.db import make_engine
 from app.kb import (
-    KB_FTS_TABLE_DDL,
-    KB_FTS_TRIGGER_DDLS,
     FakeEmbedder,
     HybridRetriever,
     KbSearchParams,
@@ -57,13 +54,13 @@ def make_kb_services(db, *, enabled: bool, retriever=None, **overrides) -> Servi
 
 @pytest_asyncio.fixture
 async def kb_db():
-    """内存库 + FTS 虚表（单源 DDL）。"""
-    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    """双方言测试库：O4 D6 后无 FTS 虚表，全文索引由检索内核懒加载。"""
+    url = resolve_test_db_url()
+    engine = make_engine(url)
     async with engine.begin() as conn:
+        if not url.startswith("sqlite"):
+            await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(text(KB_FTS_TABLE_DDL))
-        for _, ddl in KB_FTS_TRIGGER_DDLS:
-            await conn.execute(text(ddl))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
         yield session

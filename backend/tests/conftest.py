@@ -1,6 +1,10 @@
-"""测试公共夹具：内存 SQLite + 会话 + 桩适配器。
+"""测试公共夹具：测试库（双方言开关）+ 会话 + 桩适配器。
 
-运行（backend 目录下）：``pytest``
+运行（backend 目录下）：
+    pytest                 # 默认 SQLite 内存库
+    TEST_DB=pg pytest      # PG 档（文档 20 §3.6.4 双方言矩阵）：
+                           # postgresql+asyncpg://wagent:wagent@localhost:5432/wagent_test
+                           # 可用 TEST_PG_URL 覆盖（CI services 用不同凭证）
 """
 
 from __future__ import annotations
@@ -117,11 +121,28 @@ def make_services(db=None, *, edu=None, lib=None) -> Services:
     )
 
 
+def resolve_test_db_url() -> str:
+    """双方言测试开关（O4，文档 20 §3.6.4）：同一断言集跑 SQLite 与 PG 两档。
+
+    默认内存 SQLite；``TEST_DB=pg`` 切 PG（库须预先存在，函数级
+    drop_all/create_all 隔离）。CI test-pg job 经 services postgres:16 注入。
+    """
+    if os.environ.get("TEST_DB") == "pg":
+        return os.environ.get(
+            "TEST_PG_URL",
+            "postgresql+asyncpg://wagent:wagent@localhost:5432/wagent_test",
+        )
+    return "sqlite+aiosqlite:///:memory:"
+
+
 @pytest_asyncio.fixture
 async def db():
-    """函数级内存库：建表 → 提供会话 → 释放。"""
-    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    """函数级测试库（双方言）：建表 → 提供会话 → 释放；PG 档先清残留表。"""
+    url = resolve_test_db_url()
+    engine = make_engine(url)
     async with engine.begin() as conn:
+        if not url.startswith("sqlite"):
+            await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     from sqlalchemy.ext.asyncio import async_sessionmaker
 

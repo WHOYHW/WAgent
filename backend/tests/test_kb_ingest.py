@@ -15,7 +15,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from pydantic import ValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 
 from app.config import Settings
 from app.db import make_engine
@@ -24,7 +24,6 @@ from app.kb.ingest import (
     MIN_CONTENT_CHARS,
     IngestReport,
     SeedEntry,
-    _ensure_kb_fts,
     extract_boda,
     fetch_html,
     load_seed,
@@ -42,7 +41,7 @@ SETTINGS = Settings(kb_enabled=True, kb_corpus_version=VERSION)
 
 @pytest_asyncio.fixture
 async def db(tmp_path):
-    """临时文件库：表 + FTS 虚表由 ingest._ensure_kb_fts 自建（防御路径实测）。"""
+    """临时文件库：O4 D6 后无 FTS 虚表，ingest 只落业务行。"""
     engine = make_engine(f"sqlite+aiosqlite:///{tmp_path / 'ingest.db'}")
     from app.orm import Base
 
@@ -50,7 +49,6 @@ async def db(tmp_path):
         await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker_for(engine)
     async with factory() as session:
-        await _ensure_kb_fts(session)  # 内存库/新库防御路径（Base.metadata 建不出虚表）
         yield session
     await engine.dispose()
 
@@ -256,17 +254,22 @@ async def test_embedding_failure_rolls_back_everything(db):
     assert count == 0
 
 
-async def test_fts_index_synced_after_page_reinsert(db):
-    """FTS5 触发器随整页删除重插同步：旧词命中清空、新词可命中（索引零残留）。"""
+async def test_fulltext_index_reflects_page_reinsert(db):
+    """整页重插后全文检索随语料键失效重建：旧词零命中、新词可命中（D6 BM25 懒加载索引）。"""
     entries = [SeedEntry(url=ARTICLE_URL, column="教务处/办事指南", strategy="heading")]
     await _run(db, entries)
     await db.commit()
 
-    async def fts_match(term: str) -> int:
-        sql = "SELECT COUNT(*) FROM kb_chunk_fts WHERE kb_chunk_fts MATCH :q"
-        return (await db.execute(text(sql).bindparams(q=f'"{term}"'))).scalar()
+    from app.kb import HybridRetriever
 
-    assert await fts_match("重修报名") > 0
+    async def hit_count(term: str) -> int:
+        # embedder=None 强制 fts_only 模式：纯全文路计数，不受向量路干扰；
+        # 每次新建 probe（零缓存）——索引懒加载天然反映当前库态
+        probe = HybridRetriever(SETTINGS, None)
+        result = await probe.search(db, term)
+        return len(result.hits)
+
+    assert await hit_count("重修报名") > 0
     article = (FIXTURES / "boda_article.html").read_text(encoding="utf-8")
     changed = article.replace("重修报名", "补考报名")
 
@@ -278,8 +281,8 @@ async def test_fts_index_synced_after_page_reinsert(db):
         corpus_version=VERSION, fetcher=changed_fetcher,
     )
     await db.commit()
-    assert await fts_match("重修报名") == 0  # 旧索引行已随删除触发器移除
-    assert await fts_match("补考报名") > 0  # 新索引行已随插入触发器建立
+    assert await hit_count("重修报名") == 0  # 旧行已随整页删除移出索引（键变重建）
+    assert await hit_count("补考报名") > 0  # 新行已入索引
 
 
 # ---- CLI（--fixture 档端到端 / 门控）----
