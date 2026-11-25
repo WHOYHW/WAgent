@@ -26,9 +26,9 @@ from .embedder import (
     FakeEmbedder,
 )
 from .retriever import (
-    Bm25Index,
     CANDIDATE_POOL,
     TRIGRAM_MIN_CHARS,
+    Bm25Index,
     HybridRetriever,
     Retriever,
     ngram_tokens,
