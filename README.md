@@ -118,6 +118,12 @@ pip install -r requirements.txt
   - [x] O2 面板与告警：Grafana dashboard-as-code（provisioning JSON 六面板版本化）+ 告警词表五条（红线突增 / llm_unavailable 比例 / 单工具降级 / kb 零命中率 / 首字 P99 超 8s SLO，见文档 20 §3.4 v1.2）+ promtool 确定性单测进 CI（ops job）+ Alertmanager → 企微机器人 webhook（url_file 读密钥，URL 不入库）
   - [x] O3 负载评测与性能基线：`perf/`（fake LLM 流式桩 + locust 两场景 + MCP 独立 asyncio 脚本 + 心跳抖动解析）——首跑校准 50 并发 5 分钟 **19,962 请求 0 失败 / 查询轮首字 P99 1.9s / 整轮 P99 2.2s / 心跳 279 tick 连续无饿死（负载期 scan 膨胀 +75% 根因 SQLite 争用）**，回归线固化 [`docs/performance-baseline.md`](./docs/performance-baseline.md)，压测不进 CI（15 §7.6 手动重跑纪律）
   - [x] O4 连接池消费 + postgres:16 生产对齐验证：kb 全文检索改**应用层 BM25 纯函数**（D6：FTS5 全套 SQLite 专有物退役，检索内核 SQLite/PG 一条代码路径，统一语料键 `(MAX(corpus_version), MAX(id), COUNT(*))`）+ 0006 清理迁移 + `make_engine` 池参数透传（pool_pre_ping 断连自愈）+ `TEST_DB=pg` 双方言测试矩阵（CI test-pg job）——**黄金集 24/24 跑 PG 零回退、混沌重启 PG 验证 5xx=0 + 降级链触发、心跳负载 P99 漂移 +75.3% → +45.7%**（`performance-baseline.md` §七）
+- [x] 前端 Web 测试端（实施设计 [`docs/项目文档/21-前端设计.md`](./docs/项目文档/21-前端设计.md)，骨架见 52ad467）
+  - [x] O1~O4 全局基建与三视图：Vue3 + Quasar（dark auto + 设计令牌双主题）｜Login（dev 签发）/ Chat（SSE 流式 + 过程事件行 + markdown 渲染）/ Reminders（订阅 + 下发记录 + 效果统计）——八裁决 D1~D8（会话状态收口 Pinia store 否决 keep-alive、SSE fetch 手工解析判别联合、markdown 零依赖先转义后拼装、图标全 SVG 化删字体请求、token 50ms 节流 + 回合级缓存、IME Enter 过滤 / 401 收口 / 双超时 / 过期守卫安全投影四件套）
+  - [x] O5 工程化收口：eslint9 flat + prettier + vue-tsc 三件套 32 项测试全绿 + **CI frontend job（npm ci + lint + typecheck + test）**——前端零机器强制时代结束；AC-21a~f 全达成
+- [x] 前端会话恢复（实施设计 [`docs/项目文档/22-前端会话恢复设计.md`](./docs/项目文档/22-前端会话恢复设计.md)，含 D1~D8 八裁决与 AC-22a~f 六验收）
+  - [x] 后端只读端点：`GET /agent/sessions`（相关标量子查询单 SQL 派生 preview/message_count）+ `GET /agent/sessions/{id}/messages`（RestoredMessage 只回放 user/assistant，compressed 会话级布尔）——归属入查询作用域、反枚举 404、零 touch 零续期、显示口径过期修正
+  - [x] 前端恢复链路：chat store `loadSession` 状态机（流中禁切 / fetch 失败保现场 / expired 置 null 走静默新建）+ ChatView 历史会话面板 + D8 登出收口（handleAuthFailure 与守卫过期分支补 `chat.reset()`）
 
 ---
 
