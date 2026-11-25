@@ -91,7 +91,8 @@ class RestoredMessage(BaseModel):
 
 class SessionDetail(BaseModel):
     """恢复载荷（22 D5/D6）：摘要原文不返回，压缩以会话级布尔表达；
-    ``status`` 为库内原值，前端结合 ``expires_at`` 判定有效过期（D6）。"""
+    ``status`` 为显示口径（TTL 已过未惰性翻转的 active 行按 expired 返回，
+    见 ``SessionStore._display_status``），前端据此决定续用或置空 session_id。"""
 
     session_id: str
     status: Literal["active", "expired", "closed"]

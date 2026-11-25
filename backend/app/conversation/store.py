@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal, cast
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -158,6 +159,9 @@ class SessionStore:
 
         ownership 是查询作用域——单条 SQL ``WHERE session_id AND student_id``，
         查不到（不存在或归属他人）一律 :class:`SessionNotFound`，路由层反枚举 404。
+        ``status`` 走 :meth:`_display_status` 显示口径：TTL 已过但未惰性翻转的
+        active 行按 expired 返回（纯显示修正）——恢复端据此让前端把 expired
+        会话的 session_id 置 null 走静默新建（22 D6），否则误判 active 续聊死链。
         """
         stmt = select(ConversationSession).where(
             ConversationSession.session_id == session_id,
@@ -166,7 +170,9 @@ class SessionStore:
         row = (await self.db.execute(stmt)).scalar_one_or_none()
         if row is None:
             raise SessionNotFound(session_id)
-        return Conversation.model_validate(row, from_attributes=True)
+        conv = Conversation.model_validate(row, from_attributes=True)
+        conv.status = self._display_status(row)
+        return conv
 
     async def load_history_readonly(
         self, session_id: str, *, limit: int | None = None
@@ -356,7 +362,7 @@ class SessionStore:
 
     def _display_status(
         self, row: ConversationSession, *, now: datetime | None = None
-    ) -> str:
+    ) -> Literal["active", "expired", "closed"]:
         """显示层口径（22 D4）：``expires_at`` 已过但未惰性翻转的 active 行按
         expired 展示——纯显示修正不写库，tz 处理镜像 ``_expire_if_needed`` 的
         naive 归一（SQLite 无原生带时区类型）。"""
@@ -366,7 +372,7 @@ class SessionStore:
             expires_at = expires_at.replace(tzinfo=UTC)
         if row.status == "active" and expires_at is not None and expires_at < now:
             return "expired"
-        return row.status
+        return cast(Literal["active", "expired", "closed"], row.status)
 
     async def _next_seq(self, session_id: str) -> int:
         """应用层序号生成：``COALESCE(MAX(seq), 0) + 1``。
