@@ -1,103 +1,29 @@
 <template>
   <q-page class="chat-page">
-    <!-- 页内工具行（22 D7：历史入口在 ChatView 页内，store 是唯一真相源，不引 query 参数） -->
-    <div class="chat-toolbar">
-      <button
-        type="button"
-        class="history-btn"
-        :disabled="store.streaming"
-        @click="openHistory"
-      >
-        <q-icon :name="matHistory" size="14px" />
-        历史会话
-      </button>
-    </div>
-
-    <div class="chat-scroll" ref="scrollRef">
-      <div class="chat-column">
-        <!-- 历史恢复提示（loadSession 设置，发送首条消息即清） -->
-        <div v-if="store.restoredNote" class="restored-note">{{ store.restoredNote }}</div>
-
-        <template v-if="store.messages.length === 0">
-          <div class="chat-empty">
-            <div class="empty-mark"><q-icon :name="matForum" size="22px" /></div>
-            <div class="empty-title">有什么可以帮你？</div>
-            <div class="empty-sub">课表 / 成绩 / 图书借阅 / 制度问答</div>
-            <div class="empty-chips">
-              <button
-                v-for="s in SUGGESTIONS"
-                :key="s"
-                type="button"
-                class="chip"
-                @click="draft = s"
-              >
-                {{ s }}
-              </button>
-            </div>
-          </div>
-        </template>
-
-        <template v-for="(m, i) in store.messages" :key="m.seq">
-          <!-- 用户消息 -->
-          <div v-if="m.role === 'user'" class="turn-user">
-            <div class="bubble-user">{{ m.content }}</div>
-          </div>
-
-          <!-- 助手回合（组件内 computed 缓存 Markdown 渲染） -->
-          <AssistantTurn v-else :turn="m" :streaming="isStreamingTurn(i)" />
-        </template>
-      </div>
-    </div>
-
-    <!-- 输入区 -->
-    <div class="composer-wrap">
-      <div class="composer">
-        <q-input
-          v-model="draft"
-          borderless
-          autogrow
-          type="textarea"
-          class="composer-input"
-          :disable="store.streaming"
-          placeholder="输入问题，Enter 发送"
-          @keydown.enter="onEnterKeydown"
-        />
-        <q-btn
-          v-if="!store.streaming"
-          round
-          unelevated
-          class="send-btn"
-          :icon="matArrowUpward"
-          size="12px"
-          :disable="!draft.trim()"
-          @click="onSend"
-        />
-        <q-btn
-          v-else
-          round
-          unelevated
-          class="stop-btn"
-          :icon="matStop"
-          size="12px"
-          @click="store.abort()"
-        />
-      </div>
-      <div class="composer-hint">Enter 发送 · Shift+Enter 换行 · 内容由 AI 生成，请注意甄别</div>
-    </div>
-
-    <!-- 历史会话面板（on-mount 打开时加载，镜像 RemindersView 的 loading/error + 内联重试） -->
-    <q-dialog v-model="historyOpen">
-      <div class="history-panel">
+    <!-- 左侧历史会话侧栏（22 v1.4：对话框 → 常驻可折叠侧栏。
+         宽屏占位不悬浮、窄屏悬浮抽屉；收起态仅留一个触发按钮，不遮主内容） -->
+    <aside class="history-sidebar" :class="{ collapsed: !historyOpen }">
+      <div class="history-inner">
         <div class="history-head">
           <span class="history-title">历史会话</span>
-          <button
-            type="button"
-            class="history-refresh"
-            :disabled="loadingSessions"
-            @click="loadSessions"
-          >
-            刷新
-          </button>
+          <div class="history-head-actions">
+            <button
+              type="button"
+              class="history-refresh"
+              :disabled="loadingSessions"
+              @click="loadSessions"
+            >
+              刷新
+            </button>
+            <button
+              type="button"
+              class="history-collapse"
+              title="收起"
+              @click="historyOpen = false"
+            >
+              <q-icon :name="matChevronLeft" size="16px" />
+            </button>
+          </div>
         </div>
         <div v-if="loadingSessions" class="history-state">加载中…</div>
         <div v-else-if="sessionsError" class="history-state">
@@ -130,12 +56,98 @@
           </q-item>
         </q-list>
       </div>
-    </q-dialog>
+    </aside>
+
+    <!-- 收起态触发控件：仅一个按钮，不遮挡主内容 -->
+    <button
+      v-if="!historyOpen"
+      type="button"
+      class="history-expand"
+      title="展开历史会话"
+      @click="toggleHistory"
+    >
+      <q-icon :name="matHistory" size="14px" />
+      历史会话
+    </button>
+
+    <div class="chat-main">
+      <div class="chat-scroll" ref="scrollRef">
+        <div class="chat-column">
+          <!-- 历史恢复提示（loadSession 设置，发送首条消息即清） -->
+          <div v-if="store.restoredNote" class="restored-note">{{ store.restoredNote }}</div>
+
+          <template v-if="store.messages.length === 0">
+            <div class="chat-empty">
+              <div class="empty-mark"><q-icon :name="matForum" size="22px" /></div>
+              <div class="empty-title">有什么可以帮你？</div>
+              <div class="empty-sub">课表 / 成绩 / 图书借阅 / 制度问答</div>
+              <div class="empty-chips">
+                <button
+                  v-for="s in SUGGESTIONS"
+                  :key="s"
+                  type="button"
+                  class="chip"
+                  @click="draft = s"
+                >
+                  {{ s }}
+                </button>
+              </div>
+            </div>
+          </template>
+
+          <template v-for="(m, i) in store.messages" :key="m.seq">
+            <!-- 用户消息 -->
+            <div v-if="m.role === 'user'" class="turn-user">
+              <div class="bubble-user">{{ m.content }}</div>
+            </div>
+
+            <!-- 助手回合（组件内 computed 缓存 Markdown 渲染） -->
+            <AssistantTurn v-else :turn="m" :streaming="isStreamingTurn(i)" />
+          </template>
+        </div>
+      </div>
+
+      <!-- 输入区 -->
+      <div class="composer-wrap">
+        <div class="composer">
+          <q-input
+            v-model="draft"
+            borderless
+            autogrow
+            type="textarea"
+            class="composer-input"
+            :disable="store.streaming"
+            placeholder="输入问题，Enter 发送"
+            @keydown.enter="onEnterKeydown"
+          />
+          <q-btn
+            v-if="!store.streaming"
+            round
+            unelevated
+            class="send-btn"
+            :icon="matArrowUpward"
+            size="12px"
+            :disable="!draft.trim()"
+            @click="onSend"
+          />
+          <q-btn
+            v-else
+            round
+            unelevated
+            class="stop-btn"
+            :icon="matStop"
+            size="12px"
+            @click="store.abort()"
+          />
+        </div>
+        <div class="composer-hint">Enter 发送 · Shift+Enter 换行 · 内容由 AI 生成，请注意甄别</div>
+      </div>
+    </div>
   </q-page>
 </template>
 
 <script setup lang="ts">
-import { matArrowUpward, matForum, matHistory, matStop } from '@quasar/extras/material-icons';
+import { matArrowUpward, matChevronLeft, matForum, matHistory, matStop } from '@quasar/extras/material-icons';
 import { useQuasar } from 'quasar';
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 
@@ -237,9 +249,10 @@ function onSend(): void {
   void store.send(content);
 }
 
-// ---- 历史会话（22 O2：on-mount 打开时加载，loading/error/内联重试）----
+// ---- 历史会话侧栏（22 O2 → v1.4 侧栏化：loading/error/内联重试保留）----
 
-const historyOpen = ref(false);
+// 默认展开态按交互习惯定：宽屏（≥1024px）默认展开（IM 常态），窄屏默认收起
+const historyOpen = ref(window.innerWidth >= 1024);
 const sessions = ref<SessionSummary[]>([]);
 const loadingSessions = ref(false);
 const sessionsError = ref<string | null>(null);
@@ -256,11 +269,15 @@ async function loadSessions(): Promise<void> {
   }
 }
 
-async function openHistory(): Promise<void> {
-  if (store.streaming || store.restoring) return; // D7：流中/恢复中禁开
+// 展开/收起触发（v1.3 新鲜度策略延续：每次展开都重拉；列表是只读 GET，
+// 流式进行中打开/刷新无副作用，切换会话的守卫在 onPickSession/loadSession 内）
+function toggleHistory(): void {
+  if (historyOpen.value) {
+    historyOpen.value = false;
+    return;
+  }
   historyOpen.value = true;
-  // v1.3：每次打开都重拉（GET 很轻）——聊完新对话后 preview/updated_at 不再陈旧
-  await loadSessions();
+  void loadSessions();
 }
 
 function fmtTime(iso: string): string {
@@ -274,7 +291,8 @@ async function onPickSession(row: SessionSummary): Promise<void> {
   if (store.streaming) return;
   try {
     await store.loadSession(row.session_id);
-    historyOpen.value = false;
+    // 窄屏（<768px，侧栏为悬浮抽屉态）选中后自动收起让位对话区；宽屏保持展开
+    if (window.innerWidth < 768) historyOpen.value = false;
     forceToBottom(); // 回放灌入后直接置底，无慢滑动画
     if (row.status !== 'active') {
       $q.notify({ type: 'info', message: '该会话已过期，发送新消息将开启新会话' });
@@ -298,6 +316,7 @@ function onEnterKeydown(e: KeyboardEvent): void {
 onMounted(() => {
   forceToBottom();
   window.addEventListener('resize', onResize, { passive: true });
+  if (historyOpen.value) void loadSessions(); // 宽屏默认展开：首屏即加载列表
 });
 
 onUnmounted(() => {
@@ -313,10 +332,182 @@ onUnmounted(() => {
      JS 跟随滚动随之失效（浏览器实测根因）。封顶后 .chat-scroll 才是滚动容器 */
   height: calc(100vh - 56px);
   display: flex;
-  flex-direction: column;
+  flex-direction: row; /* v1.4：左侧历史侧栏 + 右侧对话主区 */
+  position: relative;
   padding: 0;
   background: var(--bg);
   overflow: hidden;
+}
+
+/* ---- 左侧历史会话侧栏（v1.4）---- */
+
+.history-sidebar {
+  width: 280px;
+  flex: 0 0 auto;
+  overflow: hidden; /* 收起动画期间内容被裁剪而非重排 */
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  transition:
+    width 0.22s ease,
+    border-color 0.22s ease;
+}
+
+.history-sidebar.collapsed {
+  width: 0;
+  border-right-color: transparent;
+}
+
+/* 内层定宽：宽度动画时文字不回流重排，只被整体裁剪/露出 */
+.history-inner {
+  width: 280px;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.history-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.history-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.history-refresh,
+.history-retry {
+  border: none;
+  background: none;
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+
+.history-refresh:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.history-collapse {
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 8px;
+  display: inline-flex;
+  transition: color 0.15s;
+}
+
+.history-collapse:hover {
+  color: var(--text);
+}
+
+.history-state {
+  padding: 18px 4px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* 列表占满侧栏剩余高度独立滚动，不与对话区滚动耦合 */
+.history-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.session-preview {
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.badge {
+  font-size: 11px;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.badge-active {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+
+.badge-expired {
+  background: var(--surface-3);
+  color: var(--muted);
+}
+
+/* 收起态触发控件：悬浮于对话区左上角 */
+.history-expand {
+  position: absolute;
+  top: 10px;
+  left: 16px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+  transition:
+    border-color 0.15s,
+    color 0.15s;
+}
+
+.history-expand:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+/* 窄屏：展开态侧栏改为悬浮抽屉，不挤压对话区 */
+@media (max-width: 767px) {
+  .history-sidebar:not(.collapsed) {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 30;
+    box-shadow: var(--shadow-card);
+  }
+}
+
+/* ---- 对话主区 ---- */
+
+.chat-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .chat-scroll {
@@ -414,43 +605,7 @@ onUnmounted(() => {
   word-break: break-word;
 }
 
-/* ---- 页内工具行与历史面板 ---- */
-
-.chat-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  max-width: 780px;
-  margin: 0 auto;
-  padding: 10px 16px 0;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.history-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--muted);
-  border-radius: 999px;
-  padding: 5px 12px;
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    border-color 0.15s,
-    color 0.15s;
-}
-
-.history-btn:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-
-.history-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+/* ---- 恢复提示 ---- */
 
 .restored-note {
   text-align: center;
@@ -461,85 +616,6 @@ onUnmounted(() => {
   border-radius: 10px;
   padding: 7px 12px;
   margin-bottom: 8px;
-}
-
-.history-panel {
-  width: 460px;
-  max-width: calc(100vw - 32px);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 14px;
-}
-
-.history-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-
-.history-title {
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.history-refresh,
-.history-retry {
-  border: none;
-  background: none;
-  color: var(--ink);
-  font-size: 12.5px;
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 8px;
-}
-
-.history-refresh:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.history-state {
-  padding: 18px 4px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.history-list {
-  max-height: 46vh;
-  overflow-y: auto;
-}
-
-.session-preview {
-  font-size: 13.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 3px;
-}
-
-.badge {
-  font-size: 11px;
-  border-radius: 999px;
-  padding: 1px 8px;
-}
-
-.badge-active {
-  background: color-mix(in srgb, var(--ok) 12%, transparent);
-  color: var(--ok);
-}
-
-.badge-expired {
-  background: var(--surface-3);
-  color: var(--muted);
 }
 
 /* ---- 输入区 ---- */
