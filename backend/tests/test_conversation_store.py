@@ -345,3 +345,130 @@ async def test_settings_override_take_effect(db):
         await store.append(sess.session_id, MessageIn(role="user", content=f"m{i}"))
     history = await store.load_history(sess.session_id)
     assert len(history) == 5  # 受 session_history_limit=5 限制
+
+
+# ---- 22 会话恢复：只读三方法 + 显示口径 ----
+
+
+async def _expires_past(db, session_id: str, *, seconds: int = 10) -> None:
+    """把会话 expires_at 拨到过去（真实时钟相对量），模拟「TTL 已过但未惰性翻转」。"""
+    row = (await db.execute(
+        select(ConversationSession).where(
+            ConversationSession.session_id == session_id
+        )
+    )).scalar_one()
+    row.expires_at = datetime.now(UTC) - timedelta(seconds=seconds)
+    await db.commit()
+
+
+async def test_list_by_student_scopes_orders_and_limit(db):
+    """22 D1/D4：只列本人；updated_at 倒序；limit 截断。"""
+    store = _store(db)
+    await store.create(student_id="20230001")
+    await store.create(student_id="20230001")
+    other = await store.create(student_id="20230002")
+
+    # 直接改 updated_at 保证倒序确定性（串行 create 的时钟差微秒级，不可靠）
+    rows = (await db.execute(
+        select(ConversationSession).where(
+            ConversationSession.student_id == "20230001"
+        )
+    )).scalars().all()
+    now = datetime.now(UTC)
+    rows[0].updated_at = now - timedelta(hours=2)
+    rows[1].updated_at = now - timedelta(hours=1)
+    await db.commit()
+
+    items = await store.list_by_student("20230001", limit=10)
+    assert [i.session_id for i in items] == [
+        r.session_id for r in reversed(rows)
+    ]  # 倒序：新的在前
+    assert all(i.session_id != other.session_id for i in items)  # 他人不出现
+
+    assert [i.session_id for i in await store.list_by_student("20230001", limit=1)] == [
+        rows[1].session_id
+    ]
+
+
+async def test_list_display_status_expires_without_write(db):
+    """22 D4：TTL 已过但未惰性翻转 → 列表按 expired 展示，DB 行仍 active（纯显示修正）。"""
+    store = _store(db)
+    sess = await store.create(student_id="20230001")
+    await _expires_past(db, sess.session_id)
+
+    items = await store.list_by_student("20230001", limit=10)
+    assert items[0].status == "expired"
+
+    row = (await db.execute(
+        select(ConversationSession).where(
+            ConversationSession.session_id == sess.session_id
+        )
+    )).scalar_one()
+    assert row.status == "active"  # 列表查询零写入
+
+
+async def test_list_preview_and_message_count_derivation(db):
+    """22 D4：preview = 最后一条 live user/assistant 截 120 字；count 只计 live user/assistant
+    （tool 行与软删行不进派生口径）。"""
+    store = _store(db)
+    sess = await store.create(student_id="20230001")
+    long_text = "长" * 200
+    await store.append(sess.session_id, MessageIn(role="user", content="第一问"))
+    await store.append(sess.session_id, MessageIn(role="assistant", content=long_text))
+    await store.append(sess.session_id, MessageIn(role="tool", content="tool 行不计"))
+    await store.append(sess.session_id, MessageIn(role="user", content="被软删的一问"))
+    await db.commit()
+    await db.execute(
+        Message.__table__.update()
+        .where(Message.content == "被软删的一问")
+        .values(deleted_at=datetime.now(UTC))
+    )
+    await db.commit()
+
+    item = (await store.list_by_student("20230001", limit=10))[0]
+    assert item.message_count == 2
+    assert item.preview == long_text[:120]
+    assert len(item.preview) == 120
+
+
+async def test_get_readonly_ownership_scope_and_no_expiry_gate(db):
+    """22 D2：ownership 入查询作用域（他人/不存在一律 SessionNotFound）；
+    过期不抛、不惰性翻转（零写入）；status 走显示口径（22 D6 恢复端据此置 null）。"""
+    store = _store(db)
+    sess = await store.create(student_id="20230001")
+    await _expires_past(db, sess.session_id)
+
+    conv = await store.get_readonly(sess.session_id, student_id="20230001")
+    assert conv.status == "expired"  # 显示口径，未翻转的 active 行如实展示
+
+    row = (await db.execute(
+        select(ConversationSession).where(
+            ConversationSession.session_id == sess.session_id
+        )
+    )).scalar_one()
+    assert row.status == "active"  # 只读零写入
+
+    with pytest.raises(SessionNotFound):
+        await store.get_readonly(sess.session_id, student_id="20230002")
+    with pytest.raises(SessionNotFound):
+        await store.get_readonly("sess_missing", student_id="20230001")
+
+
+async def test_load_history_readonly_reads_expired_and_keeps_summary(db):
+    """22 D2：过期可读（对照 load_history 抛 SessionExpired）；压缩形态含 system 摘要行
+    （user/assistant 角色过滤归 API 层）。"""
+    store = _store(db, session_compress_tail=4)
+    sess = await store.create(student_id="20230001")
+    for i in range(5):
+        await store.append(sess.session_id, MessageIn(role="user", content=f"m{i}"))
+    await store.compress(sess.session_id, summary="历史摘要", kept_tail=4)
+    await _expires_past(db, sess.session_id)
+
+    with pytest.raises(SessionExpired):
+        await store.load_history(sess.session_id)
+
+    hist = await store.load_history_readonly(sess.session_id)
+    assert [m.seq for m in hist] == sorted(m.seq for m in hist)  # seq ASC
+    summary_rows = [m for m in hist if m.role == "system"]
+    assert len(summary_rows) == 1 and summary_rows[0].is_summary is True
+    assert summary_rows[0].content == "历史摘要"  # API 层自行过滤，store 不代劳
