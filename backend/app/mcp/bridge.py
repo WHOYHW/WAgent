@@ -97,7 +97,7 @@ def build_mcp_server(
     mcp = FastMCP(
         name="wagent-campus",
         instructions=(
-            "WAgent 校园助手只读工具面。身份由会话令牌注入：参数里不存在 "
+            "WAgent 校园助手「小狸」只读工具面。身份由会话令牌注入：参数里不存在 "
             "student_id，所有查询只返回令牌主体本人的数据。"
         ),
         # 显式关闭 MCP 层的 DNS rebinding 防护（Host/Origin 白名单）：mcp 1.2x 起
@@ -154,7 +154,7 @@ def build_mcp_server(
 
     @mcp.tool()
     async def campus_agent_chat(question: str, session_id: str | None = None) -> str:
-        """与校园助手进行完整对话（唯一带全部安全护栏的通道：红线拦截、写操作确认门禁、预算熔断，续借/订阅等写操作请通过本工具的会话协议完成）。返回 JSON：session_id（继续对话时原样回传）、reply（回复全文）、blocked（本次回复是否被红线规则拦截）。"""
+        """与校园助手「小狸」进行完整对话（唯一带全部安全护栏的通道：红线拦截、写操作确认门禁、预算熔断，续借/订阅等写操作请通过本工具的会话协议完成）。返回 JSON：session_id（继续对话时原样回传）、reply（回复全文）、blocked（本次回复是否被红线规则拦截）。"""
         # 整体包装 Orchestrator.run()（文档 19 §三 chat）：写工具永不直暴——
         # 想 renew 必须走 chat 的会话协议（F4b 确认门禁在编排层落地，MCP 直调
         # 绕过确认即不可接受）。身份同 contextvar；事件流收口为三元组。
