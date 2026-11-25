@@ -65,3 +65,36 @@ class CompressedSummary(BaseModel):
     summarized_count: int = Field(ge=0, description="被摘要覆盖并软删的消息数")
     kept_tail: int = Field(ge=0, description="保留的最近若干条")
     summary_message_id: int = Field(description="新写入的 system 摘要消息 id")
+
+
+class SessionSummary(BaseModel):
+    """会话列表项（22 D4）：preview/message_count 由相关标量子查询单条 SQL 派生。"""
+
+    session_id: str
+    status: Literal["active", "expired", "closed"] = "active"
+    created_at: datetime
+    updated_at: datetime
+    expires_at: datetime
+    message_count: int = Field(ge=0, description="未软删的 user/assistant 行数")
+    preview: str = Field(default="", description="最后一条 user/assistant 消息截前 120 字")
+
+
+class RestoredMessage(BaseModel):
+    """恢复态消息（22 D5）：只含 user/assistant 文本行，与运行态 Message 分离——
+    tool 行过程信息不可重建，不复用带 tool_calls 的运行态契约。"""
+
+    role: Literal["user", "assistant"]
+    content: str
+    seq: int
+    created_at: datetime
+
+
+class SessionDetail(BaseModel):
+    """恢复载荷（22 D5/D6）：摘要原文不返回，压缩以会话级布尔表达；
+    ``status`` 为库内原值，前端结合 ``expires_at`` 判定有效过期（D6）。"""
+
+    session_id: str
+    status: Literal["active", "expired", "closed"]
+    expires_at: datetime
+    compressed: bool = Field(description="summary_message_id is not None——更早历史已压缩软删")
+    messages: list[RestoredMessage]

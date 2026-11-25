@@ -14,7 +14,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import UTC, date, datetime
 from time import perf_counter
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -25,7 +25,7 @@ from .adapters import EduAdapter, LibAdapter
 from .adapters.push import build_push_adapter
 from .cache import make_cache
 from .config import settings
-from .conversation import SessionStore
+from .conversation import SessionNotFound, SessionStore
 from .db import async_session_factory, get_db, init_db
 from .devapi import router as dev_router
 from .kb import ArkEmbeddingClient, HybridRetriever
@@ -50,6 +50,8 @@ from .schemas import (
     ReminderChannel,
     ReminderFeedbackParams,
     ReminderSubject,
+    RestoredMessage,
+    SessionDetail,
     TimetableQueryParams,
 )
 from .security import get_current_student, mask_student_id
@@ -477,6 +479,61 @@ async def _dispatch(db: AsyncSession, student_id: str, tool: str, params):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ToolError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---- 会话恢复（只读，22 D1~D6）----
+
+
+@app.get("/agent/sessions")
+async def session_list(
+    limit: int = Query(default=20, ge=1, le=100),
+    student_id: str = Depends(get_current_student),
+    db: AsyncSession = Depends(get_db),
+):
+    """会话列表（22 D3/D4）：JWT 按 student_id 过滤（L4），只读零副作用——
+    不 touch 不续期，看列表不给过期会话续命。preview/message_count 单条 SQL 派生。"""
+    items = await SessionStore(db, settings).list_by_student(student_id, limit=limit)
+    logger.info(
+        "session_list_view", student=mask_student_id(student_id), count=len(items)
+    )
+    return {"items": items}
+
+
+@app.get("/agent/sessions/{session_id}/messages")
+async def session_messages(
+    session_id: str,
+    student_id: str = Depends(get_current_student),
+    db: AsyncSession = Depends(get_db),
+):
+    """会话恢复（22 D1/D5/D6）：不存在/归属他人一律 404「会话不存在」（反枚举，
+    不泄露存在性）；只回放 user/assistant 行，tool 行与摘要原文不出，
+    压缩以会话级 compressed 布尔表达。expired 只读放行（≥180 天留存）。"""
+    store = SessionStore(db, settings)
+    try:
+        conv = await store.get_readonly(session_id, student_id=student_id)
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail="会话不存在") from exc
+    rows = await store.load_history_readonly(session_id)
+    messages = [
+        RestoredMessage(
+            role=m.role, content=m.content, seq=m.seq, created_at=m.created_at
+        )
+        for m in rows
+        if m.role in ("user", "assistant")
+    ]
+    logger.info(
+        "session_restore_view",
+        student=mask_student_id(student_id),
+        session=session_id,
+        count=len(messages),
+    )
+    return SessionDetail(
+        session_id=conv.session_id,
+        status=conv.status,
+        expires_at=conv.expires_at,
+        compressed=conv.summary_message_id is not None,
+        messages=messages,
+    )
 
 
 # ---- 对话入口（SSE，产品面）----

@@ -34,6 +34,7 @@ from ..schemas.conversation import (
     Conversation,
     Message,
     MessageIn,
+    SessionSummary,
 )
 
 
@@ -96,6 +97,97 @@ class SessionStore:
     async def touch(self, session_id: str) -> None:
         """显式续期 ``expires_at``。``append`` / ``compress`` 内部已自动调用。"""
         await self._touch(session_id)
+
+    # ---- 只读恢复面（22 D2：零副作用，不 touch 不写库）----
+
+    async def list_by_student(
+        self, student_id: str, *, limit: int = 20
+    ) -> list[SessionSummary]:
+        """按学号列会话（updated_at 倒序）。preview / message_count 用相关标量
+        子查询单条 SQL 派生（live = 未软删且 role ∈ user/assistant），无 N+1；
+        status 走 ``_display_status`` 显示口径（纯展示修正，不写库）。"""
+        count_sq = (
+            select(func.count())
+            .where(
+                MessageORM.session_id == ConversationSession.session_id,
+                MessageORM.deleted_at.is_(None),
+                MessageORM.role.in_(("user", "assistant")),
+            )
+            .scalar_subquery()
+        )
+        preview_sq = (
+            select(func.substr(MessageORM.content, 1, 120))
+            .where(
+                MessageORM.session_id == ConversationSession.session_id,
+                MessageORM.deleted_at.is_(None),
+                MessageORM.role.in_(("user", "assistant")),
+            )
+            .order_by(MessageORM.seq.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        stmt = (
+            select(
+                ConversationSession,
+                count_sq.label("message_count"),
+                preview_sq.label("preview"),
+            )
+            .where(ConversationSession.student_id == student_id)
+            .order_by(
+                ConversationSession.updated_at.desc(),
+                ConversationSession.id.desc(),
+            )
+            .limit(limit)
+        )
+        rows = (await self.db.execute(stmt)).all()
+        return [
+            SessionSummary(
+                session_id=sess.session_id,
+                status=self._display_status(sess),
+                created_at=sess.created_at,
+                updated_at=sess.updated_at,
+                expires_at=sess.expires_at,
+                message_count=count or 0,
+                preview=preview or "",
+            )
+            for sess, count, preview in rows
+        ]
+
+    async def get_readonly(self, session_id: str, *, student_id: str) -> Conversation:
+        """只读获取会话：无过期门、不 touch、不写库（22 D2）。
+
+        ownership 是查询作用域——单条 SQL ``WHERE session_id AND student_id``，
+        查不到（不存在或归属他人）一律 :class:`SessionNotFound`，路由层反枚举 404。
+        """
+        stmt = select(ConversationSession).where(
+            ConversationSession.session_id == session_id,
+            ConversationSession.student_id == student_id,
+        )
+        row = (await self.db.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            raise SessionNotFound(session_id)
+        return Conversation.model_validate(row, from_attributes=True)
+
+    async def load_history_readonly(
+        self, session_id: str, *, limit: int | None = None
+    ) -> list[Message]:
+        """只读历史（22 D2）：与 :meth:`load_history` 的唯一区别是不调 ``get()``
+        ——过期会话可读（消息本体 ≥180 天留存）。同样排除软删行、含 system
+        摘要行、seq ASC（倒序取最近 N 条再反转）；user/assistant 角色过滤归 API 层。
+        """
+        effective_limit = limit or self.settings.session_history_limit
+        stmt = (
+            select(MessageORM)
+            .where(
+                MessageORM.session_id == session_id,
+                MessageORM.deleted_at.is_(None),
+            )
+            .order_by(MessageORM.seq.desc())
+            .limit(effective_limit)
+        )
+        rows = list((await self.db.execute(stmt)).scalars().all())
+        rows.reverse()
+        return [Message.model_validate(r, from_attributes=True) for r in rows]
 
     # ---- 消息 ----
 
@@ -261,6 +353,20 @@ class SessionStore:
             row.status = "expired"
             row.updated_at = now
             await self.db.commit()
+
+    def _display_status(
+        self, row: ConversationSession, *, now: datetime | None = None
+    ) -> str:
+        """显示层口径（22 D4）：``expires_at`` 已过但未惰性翻转的 active 行按
+        expired 展示——纯显示修正不写库，tz 处理镜像 ``_expire_if_needed`` 的
+        naive 归一（SQLite 无原生带时区类型）。"""
+        now = now or datetime.now(UTC)
+        expires_at = row.expires_at
+        if expires_at is not None and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if row.status == "active" and expires_at is not None and expires_at < now:
+            return "expired"
+        return row.status
 
     async def _next_seq(self, session_id: str) -> int:
         """应用层序号生成：``COALESCE(MAX(seq), 0) + 1``。

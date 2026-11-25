@@ -11,7 +11,10 @@ from .conversation import (
     Conversation,
     Message,
     MessageIn,
+    RestoredMessage,
     Role,
+    SessionDetail,
+    SessionSummary,
 )
 from .grade import GradeAggregate, GradeItem, GradeQueryParams, GradeResult
 from .handoff import (
@@ -88,10 +91,13 @@ __all__ = [
     "HandoffCreateParams",
     "HandoffPriority",
     "HandoffTicketOut",
-    # conversation（任务设计 W1.3）
+    # conversation（任务设计 W1.3 + 22 会话恢复）
     "CompressedSummary",
     "Conversation",
     "Message",
     "MessageIn",
+    "RestoredMessage",
+    "SessionDetail",
+    "SessionSummary",
     "Role",
 ]
