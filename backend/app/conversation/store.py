@@ -178,8 +178,14 @@ class SessionStore:
         self, session_id: str, *, limit: int | None = None
     ) -> list[Message]:
         """只读历史（22 D2）：与 :meth:`load_history` 的唯一区别是不调 ``get()``
-        ——过期会话可读（消息本体 ≥180 天留存）。同样排除软删行、含 system
-        摘要行、seq ASC（倒序取最近 N 条再反转）；user/assistant 角色过滤归 API 层。
+        ——过期会话可读（消息本体 ≥180 天留存）。
+
+        角色过滤下沉进 SQL：``role IN (user, assistant)`` 直接进 WHERE——
+        窗口语义 = 「最近 N 条 user/assistant 消息」，与 :meth:`list_by_student`
+        的 message_count 派生口径完全一致（22 v1.2 修正：原实现先取全角色尾部
+        窗口再由 API 层过滤，多工具轮次会把老 user/assistant 行挤出窗口，出现
+        「列表计数与恢复条数不一致」的展示漂移）。system 摘要行不在恢复面——
+        压缩语义由会话级 ``summary_message_id`` 指针（compressed 布尔）表达。
         """
         effective_limit = limit or self.settings.session_history_limit
         stmt = (
@@ -187,6 +193,7 @@ class SessionStore:
             .where(
                 MessageORM.session_id == session_id,
                 MessageORM.deleted_at.is_(None),
+                MessageORM.role.in_(("user", "assistant")),
             )
             .order_by(MessageORM.seq.desc())
             .limit(effective_limit)

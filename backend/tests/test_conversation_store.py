@@ -454,9 +454,9 @@ async def test_get_readonly_ownership_scope_and_no_expiry_gate(db):
         await store.get_readonly("sess_missing", student_id="20230001")
 
 
-async def test_load_history_readonly_reads_expired_and_keeps_summary(db):
-    """22 D2：过期可读（对照 load_history 抛 SessionExpired）；压缩形态含 system 摘要行
-    （user/assistant 角色过滤归 API 层）。"""
+async def test_load_history_readonly_reads_expired_and_matches_list_counting(db):
+    """22 D2（v1.2）：过期可读（对照 load_history 抛 SessionExpired）；角色过滤下沉
+    SQL——恢复面只含 user/assistant（system 摘要行由 compressed 布尔表达，不回放）。"""
     store = _store(db, session_compress_tail=4)
     sess = await store.create(student_id="20230001")
     for i in range(5):
@@ -469,6 +469,20 @@ async def test_load_history_readonly_reads_expired_and_keeps_summary(db):
 
     hist = await store.load_history_readonly(sess.session_id)
     assert [m.seq for m in hist] == sorted(m.seq for m in hist)  # seq ASC
-    summary_rows = [m for m in hist if m.role == "system"]
-    assert len(summary_rows) == 1 and summary_rows[0].is_summary is True
-    assert summary_rows[0].content == "历史摘要"  # API 层自行过滤，store 不代劳
+    assert all(m.role in ("user", "assistant") for m in hist)  # system/tool 不在恢复面
+    assert len(hist) == 4  # 压缩保留尾部 4 条（摘要行不计入）
+
+
+async def test_load_history_readonly_tool_rows_do_not_crowd_window(db):
+    """22 v1.2：tool 行超出窗口不挤占恢复行——窗口 = 最近 N 条 user/assistant，
+    与 message_count 派生口径一致（修正前：全角色取窗口再过滤，老的 user/assistant
+    行会被 tool 行挤出，出现「列表计数与恢复条数不一致」）。"""
+    store = _store(db, session_history_limit=5)
+    sess = await store.create(student_id="20230001")
+    for i in range(6):
+        await store.append(sess.session_id, MessageIn(role="user", content=f"问{i}"))
+        await store.append(sess.session_id, MessageIn(role="tool", content=f"工具{i}"))
+
+    hist = await store.load_history_readonly(sess.session_id)
+    assert [m.content for m in hist] == ["问1", "问2", "问3", "问4", "问5"]
+    # 修正前此断言失败：全角色窗口尾 5 行 = 工具1..4 + 问5，过滤后只剩 问4/问5 两条

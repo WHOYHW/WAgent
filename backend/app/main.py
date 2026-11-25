@@ -514,12 +514,13 @@ async def session_messages(
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail="会话不存在") from exc
     rows = await store.load_history_readonly(session_id)
+    # 角色过滤已下沉 store SQL（22 v1.2）：窗口=最近 N 条 user/assistant，与
+    # message_count 派生口径一致，此处直接映射
     messages = [
         RestoredMessage(
             role=m.role, content=m.content, seq=m.seq, created_at=m.created_at
         )
         for m in rows
-        if m.role in ("user", "assistant")
     ]
     logger.info(
         "session_restore_view",
