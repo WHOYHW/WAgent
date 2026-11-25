@@ -138,6 +138,9 @@ export const useChatStore = defineStore('chat', () => {
 
   // 历史恢复提示（loadSession 设置；send 首行清空；reset 清空）
   const restoredNote = ref<string | null>(null);
+  // 恢复 in-flight 守卫（22 v1.3）：快速连点不同历史条目时只放行第一个 fetch，
+  // 杜绝「最后完成者胜出」的载荷覆盖竞态；与 streaming 同型暴露给视图做加载态
+  const restoring = ref(false);
 
   /** 登出/换人时清空本地会话并中止进行中的流。 */
   function reset(): void {
@@ -217,25 +220,40 @@ export const useChatStore = defineStore('chat', () => {
    * streaming（等待期间用户可能开流）→ aborter 清理 → 灌入回放 → sessionId 接管/置空。
    */
   async function loadSession(id: string): Promise<void> {
-    if (streaming.value) return;
-    const detail = await fetchSessionMessages(id);
-    if (streaming.value) return;
-    aborter?.abort();
-    aborter = null;
-    messages.value = detail.messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-      events: [], // D5：tool 行不回放，过程事件不可重建
-      blocked: false, // blocked 仅存在于 SSE done 帧，恢复态不回放
-      seq: ++seqCounter, // 前端自增稳定 id，与后端 seq 解耦
-    }));
-    // D6：active 续用原 id；expired 置 null——下一条消息走后端静默新建语义
-    sessionId.value = detail.status === 'active' ? detail.session_id : null;
-    const parts: string[] = [];
-    if (detail.compressed) parts.push('更早的历史已由后端压缩为摘要');
-    if (detail.status !== 'active') parts.push('会话已过期，发送新消息将开启新会话');
-    restoredNote.value = `已恢复历史会话${parts.length ? `（${parts.join('；')}）` : ''}`;
+    if (streaming.value || restoring.value) return;
+    restoring.value = true;
+    try {
+      const detail = await fetchSessionMessages(id);
+      if (streaming.value) return; // fetch 期间用户开流：丢弃载荷（finally 复位）
+      aborter?.abort();
+      aborter = null;
+      messages.value = detail.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        events: [], // D5：tool 行不回放，过程事件不可重建
+        blocked: false, // blocked 仅存在于 SSE done 帧，恢复态不回放
+        seq: ++seqCounter, // 前端自增稳定 id，与后端 seq 解耦
+      }));
+      // D6：active 续用原 id；expired 置 null——下一条消息走后端静默新建语义
+      sessionId.value = detail.status === 'active' ? detail.session_id : null;
+      const parts: string[] = [];
+      if (detail.compressed) parts.push('更早的历史已由后端压缩为摘要');
+      if (detail.status !== 'active') parts.push('会话已过期，发送新消息将开启新会话');
+      restoredNote.value = `已恢复历史会话${parts.length ? `（${parts.join('；')}）` : ''}`;
+    } finally {
+      restoring.value = false;
+    }
   }
 
-  return { messages, sessionId, streaming, restoredNote, send, abort, reset, loadSession };
+  return {
+    messages,
+    sessionId,
+    streaming,
+    restoring,
+    restoredNote,
+    send,
+    abort,
+    reset,
+    loadSession,
+  };
 });

@@ -110,7 +110,7 @@
             v-for="row in sessions"
             :key="row.session_id"
             clickable
-            :disable="store.streaming"
+            :disable="store.streaming || store.restoring"
             @click="onPickSession(row)"
           >
             <q-item-section>
@@ -257,9 +257,10 @@ async function loadSessions(): Promise<void> {
 }
 
 async function openHistory(): Promise<void> {
-  if (store.streaming) return; // D7：流中禁切
+  if (store.streaming || store.restoring) return; // D7：流中/恢复中禁开
   historyOpen.value = true;
-  if (sessions.value.length === 0 || sessionsError.value) await loadSessions();
+  // v1.3：每次打开都重拉（GET 很轻）——聊完新对话后 preview/updated_at 不再陈旧
+  await loadSessions();
 }
 
 function fmtTime(iso: string): string {
