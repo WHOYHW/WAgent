@@ -1,60 +1,62 @@
 <template>
   <q-page class="chat-page">
-    <!-- 左侧历史会话侧栏（22 v1.4：对话框 → 常驻可折叠侧栏。
-         宽屏占位不悬浮、窄屏悬浮抽屉；收起态仅留一个触发按钮，不遮主内容） -->
+    <!-- 左侧历史会话侧栏（22 v1.5：仿 DeepSeek——品牌头 + 开启新对话按钮 +
+         时间分组（今天/昨天/7天内/更早）+ 极简条目（纯 preview + 相对时间，
+         当前会话高亮、hover 淡背景）；宽屏占位、窄屏悬浮抽屉） -->
     <aside class="history-sidebar" :class="{ collapsed: !historyOpen }">
       <div class="history-inner">
         <div class="history-head">
-          <span class="history-title">历史会话</span>
+          <span class="history-title">小狸</span>
           <div class="history-head-actions">
             <button
               type="button"
-              class="history-refresh"
+              class="icon-btn"
+              title="刷新列表"
               :disabled="loadingSessions"
               @click="loadSessions"
             >
-              刷新
+              <q-icon :name="matRefresh" size="15px" />
             </button>
-            <button
-              type="button"
-              class="history-collapse"
-              title="收起"
-              @click="historyOpen = false"
-            >
+            <button type="button" class="icon-btn" title="收起侧栏" @click="historyOpen = false">
               <q-icon :name="matChevronLeft" size="16px" />
             </button>
           </div>
         </div>
+
+        <button
+          type="button"
+          class="new-chat-btn"
+          :disabled="store.streaming || store.restoring"
+          @click="onNewChat"
+        >
+          <q-icon :name="matAdd" size="16px" />
+          开启新对话
+        </button>
+
         <div v-if="loadingSessions" class="history-state">加载中…</div>
         <div v-else-if="sessionsError" class="history-state">
           {{ sessionsError }}
           <button type="button" class="history-retry" @click="loadSessions">重试</button>
         </div>
         <div v-else-if="sessions.length === 0" class="history-state">暂无历史会话</div>
-        <q-list v-else class="history-list" separator>
-          <q-item
-            v-for="row in sessions"
-            :key="row.session_id"
-            clickable
-            :disable="store.streaming || store.restoring"
-            @click="onPickSession(row)"
-          >
-            <q-item-section>
-              <q-item-label class="session-preview">
-                {{ row.preview || '（空会话）' }}
-              </q-item-label>
-              <q-item-label caption class="session-meta">
-                <span
-                  class="badge"
-                  :class="row.status === 'active' ? 'badge-active' : 'badge-expired'"
-                >
-                  {{ row.status === 'active' ? '进行中' : '已过期' }}
-                </span>
-                {{ row.message_count }} 条消息 · {{ fmtTime(row.updated_at) }}
-              </q-item-label>
-            </q-item-section>
-          </q-item>
-        </q-list>
+        <div v-else class="history-list">
+          <template v-for="group in groupedSessions" :key="group.label">
+            <div class="group-label">{{ group.label }}</div>
+            <button
+              v-for="row in group.rows"
+              :key="row.session_id"
+              type="button"
+              class="session-item"
+              :class="{ active: store.sessionId === row.session_id }"
+              :disabled="store.streaming || store.restoring"
+              :title="`#${row.message_count} 条消息 · ${row.status === 'active' ? '进行中' : '已过期'}`"
+              @click="onPickSession(row)"
+            >
+              <span class="session-preview">{{ row.preview || '（空会话）' }}</span>
+              <span class="session-time">{{ relTime(row.updated_at) }}</span>
+            </button>
+          </template>
+        </div>
       </div>
     </aside>
 
@@ -147,9 +149,17 @@
 </template>
 
 <script setup lang="ts">
-import { matArrowUpward, matChevronLeft, matForum, matHistory, matStop } from '@quasar/extras/material-icons';
+import {
+  matAdd,
+  matArrowUpward,
+  matChevronLeft,
+  matForum,
+  matHistory,
+  matRefresh,
+  matStop,
+} from '@quasar/extras/material-icons';
 import { useQuasar } from 'quasar';
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 
 import { listSessions } from '@/api/sessions';
 import type { SessionSummary } from '@/types/agent';
@@ -280,11 +290,46 @@ function toggleHistory(): void {
   void loadSessions();
 }
 
-function fmtTime(iso: string): string {
+// ---- DeepSeek 式时间分组（v1.5）：今天 / 昨天 / 7 天内 / 更早 ----
+
+const groupedSessions = computed<{ label: string; rows: SessionSummary[] }[]>(() => {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayMs = 86_400_000;
+  const buckets: Record<string, SessionSummary[]> = {
+    今天: [],
+    昨天: [],
+    '7 天内': [],
+    更早: [],
+  };
+  for (const row of sessions.value) {
+    const t = new Date(row.updated_at).getTime();
+    if (isNaN(t)) buckets['更早'].push(row);
+    else if (t >= startOfToday) buckets['今天'].push(row);
+    else if (t >= startOfToday - dayMs) buckets['昨天'].push(row);
+    else if (t >= startOfToday - 7 * dayMs) buckets['7 天内'].push(row);
+    else buckets['更早'].push(row);
+  }
+  return Object.entries(buckets)
+    .filter(([, rows]) => rows.length > 0)
+    .map(([label, rows]) => ({ label, rows }));
+});
+
+// 条目右侧时间：今天的只显时:分，其余显 月/日（列表内单行极简，秒级细节进 title 提示）
+function relTime(iso: string): string {
   const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
+  if (isNaN(d.getTime())) return '';
+  const startOfToday = new Date().setHours(0, 0, 0, 0);
   const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (d.getTime() >= startOfToday) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+// 开启新对话（DeepSeek 语义）：清当前上下文回到空态；空态出现即是反馈，不弹通知。
+// 后端既有「session_id 为空 → 静默新建」语义承接下一条消息，编排层零改动
+function onNewChat(): void {
+  if (store.streaming || store.restoring) return;
+  store.reset();
 }
 
 async function onPickSession(row: SessionSummary): Promise<void> {
@@ -387,7 +432,30 @@ onUnmounted(() => {
   font-weight: 700;
 }
 
-.history-refresh,
+/* 头部图标按钮（刷新/收起）：DeepSeek 式低调图标态 */
+.icon-btn {
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 8px;
+  display: inline-flex;
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+
+.icon-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .history-retry {
   border: none;
   background: none;
@@ -398,26 +466,6 @@ onUnmounted(() => {
   border-radius: 8px;
 }
 
-.history-refresh:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.history-collapse {
-  border: none;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 8px;
-  display: inline-flex;
-  transition: color 0.15s;
-}
-
-.history-collapse:hover {
-  color: var(--text);
-}
-
 .history-state {
   padding: 18px 4px;
   text-align: center;
@@ -425,40 +473,96 @@ onUnmounted(() => {
   color: var(--muted);
 }
 
+/* 开启新对话：DeepSeek 式全宽胶囊主按钮 */
+.new-chat-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 9px 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-bottom: 10px;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+
+.new-chat-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+
+.new-chat-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* 列表占满侧栏剩余高度独立滚动，不与对话区滚动耦合 */
 .history-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* 分组标题：DeepSeek 式灰色小字 */
+.group-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 10px 8px 4px;
+}
+
+/* 极简条目：preview 单行 + 右侧相对时间；hover 淡背景，当前会话常亮 */
+.session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.session-item:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.session-item.active {
+  background: var(--surface-3);
+}
+
+.session-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .session-preview {
-  font-size: 13.5px;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.session-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 3px;
-}
-
-.badge {
-  font-size: 11px;
-  border-radius: 999px;
-  padding: 1px 8px;
-}
-
-.badge-active {
-  background: color-mix(in srgb, var(--ok) 12%, transparent);
-  color: var(--ok);
-}
-
-.badge-expired {
-  background: var(--surface-3);
+.session-time {
+  flex: 0 0 auto;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
