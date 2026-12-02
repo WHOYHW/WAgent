@@ -82,6 +82,12 @@ jobs:
             --entrypoint /bin/promtool prom/prometheus:v3.2.1 test rules alerts_test.yml
       - name: amtool check-config（alertmanager + 企微模板可加载）
         run: |
+          # url_file 密钥文件不入库（20 O2：ops/alertmanager/wecom_url.txt 进
+          # .gitignore），check-config 加载阶段即解析 secret 文件——CI 侧生成
+          # 哑 URL 占位（仅存于本次容器挂载层）满足文件存在性校验。
+          mkdir -p ops/alertmanager/secrets
+          echo "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=ci-dummy-key" \
+            > ops/alertmanager/secrets/wecom_url
           docker run --rm -v "$PWD/ops/alertmanager:/etc/alertmanager" \
             --entrypoint /bin/amtool prom/alertmanager:v0.27.0 \
             check-config /etc/alertmanager/alertmanager.yml
