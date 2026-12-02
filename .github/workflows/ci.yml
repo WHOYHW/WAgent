@@ -96,3 +96,23 @@ jobs:
               json.load(open(p, encoding="utf-8"))
               print("OK", p)
           EOF
+
+  # 前端三件套（21 D8）：npm ci 锁定安装 + lint（eslint）+ typecheck（vue-tsc）
+  # + vitest——「分层靠 importlinter、评测靠退出码」的机器化哲学在前端补齐，
+  # 前端改动不再零机器强制。CI 不触网纪律同后端（vitest 全桩零网络）。
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test

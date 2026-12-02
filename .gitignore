@@ -40,8 +40,18 @@ htmlcov/
 # WorkBuddy 工作区记忆与本地状态，不属于项目源码
 .workbuddy/
 
+# Superpowers SDD 工作目录（设计评审 diff / progress 等本地协作产物）
+.superpowers/
+
+# 个人资料：简历 / 求职分析 / 项目 PPT（CLAUDE.md 已声明不属于产品代码）
+projects/
+
 # 本地产物：简历（docx/pdf/html）与 html-to-docx 转换 venv
 output/
+
+# 个人开发桩（CLAUDE.md 环境节：未入库，非生产代码）
+backend/dev_mock_edu.py
+backend/mock_edu_data.json
 
 # ---------- 操作系统 ----------
 .DS_Store

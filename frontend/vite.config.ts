@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import { fileURLToPath, URL } from 'node:url'
 
+import { quasar } from '@quasar/vite-plugin'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 
@@ -10,7 +11,7 @@ import { defineConfig } from 'vite'
 const BACKEND = 'http://localhost:8000'
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), quasar()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

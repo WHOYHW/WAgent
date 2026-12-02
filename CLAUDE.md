@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # WAgent · 校园智能体（湖南理工大学）
 
-面向高校真实业务场景的 Agent 项目。后端 Python/FastAPI（`backend/`），前端 Vue 3 + Quasar（`frontend/`，进行中）。设计文档驱动开发：**每个功能切片先有实施设计文档（`docs/项目文档/01~20`），落地后在 `README.md` §七勾选进度**。文档、commit message、代码注释均用中文。
+面向高校真实业务场景的 Agent 项目。后端 Python/FastAPI（`backend/`），前端 Vue 3 + Quasar（`frontend/`，进行中）。设计文档驱动开发：**每个功能切片先有实施设计文档（`docs/项目文档/`，编号顺延、当前至 22），落地后在 `README.md` §七勾选进度**。文档、commit message、代码注释均用中文。根目录 `main.py`（PyCharm 模板残留）与 `projects/`、`output/`（个人资料：简历/PPT）不属于产品代码。
 
 ## 常用命令
 
@@ -67,6 +67,7 @@ npm run format:check # prettier --check src（format 为写入版）
 - Python 3.13；依赖唯一事实源是 `backend/requirements.txt`（根目录 requirements.txt 仅伞形引用；dev 依赖在 `backend/requirements-dev.txt`）。
 - 配置经环境变量或 `backend/.env`（不入库）：`JWT_SECRET`、`LLM_API_BASE/KEY/MODEL`、`DB_URL`（默认 SQLite，PG 用 `postgresql+asyncpg://...`）、`CORS_ALLOW_ORIGINS`。
 - 开发机是 Windows（zh-CN/GBK locale）——配置文件含非 ASCII 时注意编码坑（先例：`alembic.ini` 保持 ASCII-only）。
+- 本地没有教务系统时，可用个人开发桩 `backend/dev_mock_edu.py`（未入库，非生产代码）：起 FastAPI mock（默认 8300 端口，数据 `mock_edu_data.json` 每请求重读、改完即生效），`.env` 配 `EDU_API_BASE_URL=http://127.0.0.1:8300`。
 
 ## 架构
 
@@ -74,7 +75,7 @@ npm run format:check # prettier --check src（format 为写入版）
 
 改完 import 必须跑 `lint-imports`（3 kept, 0 broken）：
 
-1. **主链路分层单向**（layers）：`app.main`（唯一允许 import 一切）→ `devapi` → `mcp` → `llm` → `orchestrator` → `reminder` → `tools` → `kb` → `conversation` → `adapters` → guardrail/stale/degrade/logging → db/security/cache → orm/schemas/config → `obs`（最底层，不 import 任何 app 模块）。
+1. **主链路分层单向**（layers）：`app.main`（唯一允许 import 一切）→ `devapi` → `mcp` → `llm` → `orchestrator` → `reminder` → `tools` → `kb` → `conversation` → `adapters` → guardrail/stale/degrade/logging_util → db/security/cache → orm/schemas/config/cache_redis/prompts → `obs`（最底层，不 import 任何 app 模块）。
 2. **提醒引擎与编排层互不依赖**（independence）：`app.reminder` ⟂ `app.orchestrator`。
 3. **kb 内核不感知编排/LLM 层**：`app.kb` 不得 import `app.orchestrator` / `app.llm`。
 
@@ -108,10 +109,11 @@ EduAdapter/LibAdapter 三级接入（开放接口 > 共建适配器 > 个人授�
 
 ### 前端（`frontend/src/`，进行中）
 
-Vue 3 + Quasar + Pinia + vue-router，TypeScript。三视图 Login/Chat/Reminders（`views/`）；`stores/auth.ts` 管 JWT 会话（API 层 401 统一 `handleAuthFailure` 清会话）、`stores/chat.ts` 消费 SSE 事件流；回复渲染走 `utils/markdown.ts`。两个读多个文件才能悟出的点：
+Vue 3 + Quasar + Pinia + vue-router，TypeScript。三视图 Login/Chat/Reminders（`views/`）；`stores/auth.ts` 管 JWT 会话（API 层 401 统一 `handleAuthFailure` 清会话）、`stores/chat.ts` 消费 SSE 事件流并承载会话恢复；回复渲染走 `utils/markdown.ts`。三个读多个文件才能悟出的点：
 
 - **SSE 用 fetch + ReadableStream 手工解析**（`api/sse.ts`）：浏览器 EventSource 只支持 GET，吃不下 `POST /agent/chat`。按 `\n\n` 切帧读 event:/data: 两行（容忍 `\r\n`），TextDecoder streaming 模式防中文多字节跨 chunk 切半；流开始后 HTTP 恒 200，一切失败以 error 帧表达，done/error 是终态。
 - **dev 走 vite 同源 proxy 而非开 CORS**：后端 CORS 中间件只放行 POST/OPTIONS（`main.py`），跨域 GET（如 `/agent/reminders/stats`）会卡预检——proxy 同源转发后端零配置改动。
+- **会话恢复是显式状态机而非一次 fetch**（`stores/chat.ts` `loadSession` + `api/sessions.ts` + 后端只读端点 `GET /agent/sessions`）：流中禁切、`restoring` in-flight 守卫（快速连点只放行首个 fetch）、fetch 失败保现场、expired 置 null 走**静默新建**——「静默新建」是贯穿 store/视图/后端过期语义的约定；登出侧由 `handleAuthFailure` 与路由守卫过期分支的 `chat.reset()` 收口（D8，防换学号串会话）。
 
 vitest 跑 node 环境（配置在 `vite.config.ts` 的 `test` 段），spec 与源码同目录。
 
