@@ -49,8 +49,11 @@ services:
       - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
 
-  # 告警路由 → 企微机器人（O2；url_file 读 ops/alertmanager/wecom_url.txt，
-  # 该文件含密钥不入库——先按模板创建它，再起本服务）
+  # 告警路由 → 企微应用消息（O2 v1.5 D7：wechat_configs 应用消息真送达——
+  # 上游无 wecom_configs，群机器人 webhook 形态原生发不了）。真实三件套
+  # （corp_id/api_secret/agent_id）在本地覆盖文件里，不入库——先按模板创建：
+  #   cp ops/alertmanager/alertmanager.yml ops/alertmanager/alertmanager.local.yml
+  # 再填入真实值，然后起本服务。
   alertmanager:
     image: prom/alertmanager:v0.27.0
     container_name: agent-alertmanager
@@ -58,9 +61,8 @@ services:
       - "9093:9093"
     restart: unless-stopped
     volumes:
-      - ./ops/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./ops/alertmanager/alertmanager.local.yml:/etc/alertmanager/alertmanager.yml:ro
       - ./ops/alertmanager/templates:/etc/alertmanager/templates:ro
-      - ./ops/alertmanager/wecom_url.txt:/etc/alertmanager/secrets/wecom_url:ro
     depends_on:
       - prometheus
 

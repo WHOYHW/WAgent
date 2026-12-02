@@ -1,7 +1,14 @@
-# Alertmanager → 企微机器人（文档 20 O2；告警通道零新基建——复用企微群机器人
-# webhook，与 push_wecom_webhook_url 同一形态：一个含 key 的完整 webhook URL）。
-# URL 不入库（含密钥）：本地放 ops/alertmanager/wecom_url.txt（已进 .gitignore），
-# 经 volume 挂到 /etc/alertmanager/secrets/wecom_url，alertmanager 以 url_file 读取。
+# Alertmanager → 企微应用消息（文档 20 O2 v1.5 D7 裁决修订）。
+# 上游 Alertmanager（≤0.28）不存在 wecom_configs，原生集成只有 wechat_configs
+# （企业微信应用消息：corp_id + api_secret + agent_id）；群机器人 webhook 形态
+# 原生发不了（webhook_configs 的自有 JSON 会被企微拒收 msgtype 校验）。
+#
+# 凭据口径：本文件是**提交用模板**（corp_id / agent_id / api_secret 全占位，
+# 仓库 public，真实值绝不入库）。运行时用本地覆盖文件——
+#   cp ops/alertmanager/alertmanager.yml ops/alertmanager/alertmanager.local.yml
+# 后填入真实三件套，compose 挂载的是 .local.yml（已进 .gitignore，
+# 同 wecom_url.txt 的「先按模板创建再起服务」惯例）。
+# api_secret 上游仅支持内联（≤0.28 无 *_file 变体，0.28.1 实测），故占位内联。
 global:
   resolve_timeout: 5m
 
@@ -14,10 +21,16 @@ route:
 
 receivers:
   - name: wecom
-    wecom_configs:
-      - url_file: /etc/alertmanager/secrets/wecom_url
+    wechat_configs:
+      # 占位三件套：本地 .local.yml 里替换为真实企业 ID / 应用 Secret / 应用 ID
+      - corp_id: "ww0000000000000000"
+        api_secret: "REPLACE_WITH_REAL_CORP_SECRET"
+        agent_id: "1000002"
+        # 默认发应用可见范围内全部成员；收窄时改 to_user / to_party / to_tag
+        to_user: "@all"
+        message_type: markdown
         send_resolved: true
-        title: '{{ template "wagent.wecom.title" . }}'
+        # 0.27 的 wechat_config 无 title 字段，标题并入 message 模板首行
         message: '{{ template "wagent.wecom.message" . }}'
 
 templates:
