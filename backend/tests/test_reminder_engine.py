@@ -181,7 +181,12 @@ async def test_loop_survives_evaluator_failure(session_factory):
     ev = FakeEvaluator(error=RuntimeError("boom"))
     eng = ReminderEngine(session_factory, evaluators=[ev], settings=make_settings())
     await eng.start()
-    await asyncio.sleep(FAST * 5)
+    # 轮询等待 ≥2 个 tick 再收口：慢机上单次 scan_once（含异常 traceback 渲染）
+    # 可能超过 FAST×5 的固定窗口，固定 sleep 会把「心跳不死」误判成「心跳死了」。
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 10.0
+    while loop.time() < deadline and len(ev.calls) < 2:
+        await asyncio.sleep(0.01)
     await eng.stop()
     assert len(ev.calls) >= 2  # 多 tick 后仍在扫描
 
