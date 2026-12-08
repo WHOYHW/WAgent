@@ -191,16 +191,25 @@ async def dispatch(
             if cand.priority != P0 and _in_quiet(
                 local_now.time(), settings.reminder_quiet_start, settings.reminder_quiet_end
             ):
-                db.add(
-                    ReminderDispatch(
-                        subscription_id=cand.subscription_id,
-                        student_id=cand.student_id,
-                        dedup_key=cand.dedup_key + QUIET_SUFFIX,
-                        dedup_date=cand.trigger_at.astimezone(CAMPUS_TZ).date(),
-                        channel=cand.channel,
-                        status="skipped_quiet",
-                    )
+                row = ReminderDispatch(
+                    subscription_id=cand.subscription_id,
+                    student_id=cand.student_id,
+                    dedup_key=cand.dedup_key + QUIET_SUFFIX,
+                    dedup_date=cand.trigger_at.astimezone(CAMPUS_TZ).date(),
+                    channel=cand.channel,
+                    status="skipped_quiet",
                 )
+                try:
+                    # SAVEPOINT 幂等（勘误 2026-12-08，镜像 _claim 同款惯例）：
+                    # 静默窗口内心跳每 tick 重产同一候选，第二次 INSERT 必撞
+                    # uq_dispatch_dedup——前次扫描已记录同一跳过行，吞掉即可。
+                    # 无 CAS 语义：quiet 行是审计记录非续发权，窗口仍有效者
+                    # 次晨重放（09 D2），撞行不改变任何行为。
+                    async with db.begin_nested():
+                        db.add(row)
+                        await db.flush()
+                except IntegrityError:
+                    pass
                 stats.skipped_quiet += 1
                 continue
             survivors.append(cand)

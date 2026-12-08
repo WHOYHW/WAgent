@@ -151,6 +151,28 @@ async def test_ac5a_p0_passes_quiet(session_factory):
     assert push.calls[0][2].startswith("【调停课】")
 
 
+async def test_ac5a_quiet_second_scan_idempotent(session_factory):
+    """静默期二扫同一候选：不炸管线、不重复落行（2026-12-08 勘误回归）。
+
+    心跳按 interval 持续扫描，静默窗口内求值器每 tick 重产同一候选；
+    |quiet 跳过行有 uq_dispatch_dedup 唯一约束，第二次 INSERT 必撞——
+    修复前 IntegrityError 从 dispatch 直接上抛（引擎 scan_errors 计数），
+    每个静默夜每 tick 炸一次。
+    """
+    push = FakePush()
+    args = dict(session_factory=session_factory, push=push, settings=make_settings())
+    first = await dispatch([make_candidate()], now=NIGHT, **args)
+    assert first.skipped_quiet == 1
+
+    second = await dispatch(
+        [make_candidate()], now=NIGHT + timedelta(minutes=5), **args
+    )
+    assert second.skipped_quiet == 1  # 本扫描观测面：该候选确实被静默
+    assert not push.calls
+    rows = await get_dispatch_rows(session_factory)
+    assert len(rows) == 1 and rows[0].status == "skipped_quiet"  # 不重复落行
+
+
 # ---------------------------------------------------------------------------
 # AC-5b claim 与幂等
 # ---------------------------------------------------------------------------
