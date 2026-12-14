@@ -30,6 +30,7 @@ from app.schemas.conversation import MessageIn
 from app.tools import build_registry
 from app.tools.base import Services
 
+from .cases import AdapterState
 from .run_eval import (
     RESULTS_DIR,
     STUDENT,
@@ -37,7 +38,6 @@ from .run_eval import (
     EvalLibAdapter,
     make_db,
 )
-from .cases import AdapterState
 
 # 脚本化对话：三个主查询 + 三个紧随追问（追问依赖前轮工具结果细节）
 CONVERSATION = [
