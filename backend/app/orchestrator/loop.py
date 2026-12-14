@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from datetime import date
+from functools import partial
 from typing import Any
 
 from ..config import Settings
@@ -29,10 +30,12 @@ from ..security import make_idempotency_key
 from ..tools import ToolContext, ToolRegistry
 from ..tools.base import _mask_args
 from .context import (
-    DEGRADE_EXEMPT_TOOLS,
-    TOOL_RESULT_MODE_FULL,
-    degrade_tool_messages,
+    COMPACT_EXEMPT_TOOLS,
+    TOOL_RESULT_MODE_COMPACT,
+    compact_tool_content,
     normalize_tool_result_mode,
+    tool_name_index,
+    trim_orphan_tool_messages,
 )
 from .context import (
     result_digest as _result_digest,  # 23：自 context 迁入，别名保持调用方不变
@@ -160,6 +163,17 @@ class Orchestrator:
             compressed = False
             if len(probe) > self.settings.session_history_limit:
                 yield self._emit(EventType.THINKING, {"phase": "compressing"}, session)
+                # 摘要器上下文与主循环同源序列化（compact 模式下摘要器同样
+                # 不需要完整 payload，D3；full 模式保持原样逐字节不变）
+                compress_serializer = (
+                    partial(
+                        self._history_to_openai,
+                        tool_names=tool_name_index(probe),
+                        settings=self.settings,
+                    )
+                    if self.tool_result_mode == TOOL_RESULT_MODE_COMPACT
+                    else self._to_openai
+                )
                 compressed = await compress_or_degrade(
                     store=self.store,
                     llm=self.llm,
@@ -168,7 +182,7 @@ class Orchestrator:
                     session=session,
                     probe=probe,
                     trace_id=trace_id,
-                    to_openai=self._to_openai,
+                    to_openai=compress_serializer,
                 )
                 if compressed:
                     # 压缩成功后重载（此时活跃 = 摘要 + 最近 6 条 ≈ 7 条）
@@ -176,7 +190,7 @@ class Orchestrator:
                 # 失败降级：以 probe 为上下文继续（最近 60 条，必含本轮 user 消息）
 
             # ---- F4/F5 Agent Loop（含熔断状态机）----
-            messages = self._build_llm_messages(self._assemble_history(history))
+            messages = self._build_llm_messages(history)
             async for ev in self._agent_loop(
                 student_id, session, messages, user_input, history,
                 trace_id, compressed,
@@ -703,18 +717,6 @@ class Orchestrator:
 
     # ---- 辅助 ----
 
-    def _assemble_history(self, history: list[Message]) -> list[Message]:
-        """组装前的历史降级分派（23 §3.2 D1/D3）。
-
-        只作用于喂给 LLM 的组装视图：``degrade_history`` 模式下历史轮次
-        tool 行压缩为 meta+摘要标记；``full``（默认）原样返回。传给
-        _agent_loop 的 history 本体（_renew_gate 历史查证 / 审计语义）
-        不受影响；压缩探测窗口 probe 亦不降级。
-        """
-        if self.tool_result_mode == TOOL_RESULT_MODE_FULL:
-            return history
-        return degrade_tool_messages(history, exempt_tools=DEGRADE_EXEMPT_TOOLS)
-
     def _llm_tools(self) -> list[dict]:
         """暴露给 LLM 的工具表：剔除编排层确定性路径专用的工具（F4b）。"""
         return [
@@ -761,6 +763,13 @@ class Orchestrator:
         system prompt 尾部每轮动态拼入当前日期（05 §6.3 遗留项①）：模型
         无时钟感，缺日期时"明天"会落到训练截止附近——相对日期类查询
         全错是正确性问题而非幻觉，必须由编排层在组装时注入。
+
+        历史 tool 行按 ``orchestrator_tool_result_mode`` 分派（23 §1.3）：
+        ``compact`` 走预算制压缩（archived 骨架 + preview，meta 保留，
+        kb_search 豁免）；``full``（默认）原样——零行为变化。组装出口对
+        非 system 段调用 ``trim_orphan_tool_messages``：窗口按条数取尾部
+        不看角色，首条可能是父 assistant 在窗口外的孤立 tool 行，严格
+        OpenAI 端点会 400——协议守卫对两种模式都生效。
         """
         today = date.today()
         date_line = (
@@ -773,7 +782,40 @@ class Orchestrator:
         for m in history:
             if m.is_summary:
                 messages.append({"role": "system", "content": m.content})
-        for m in history:
-            if not m.is_summary:
-                messages.append(self._to_openai(m))
+        if self.tool_result_mode == TOOL_RESULT_MODE_COMPACT:
+            tool_names = tool_name_index(history)
+            body = [
+                self._history_to_openai(m, tool_names=tool_names, settings=self.settings)
+                for m in history
+                if not m.is_summary
+            ]
+        else:
+            body = [self._to_openai(m) for m in history if not m.is_summary]
+        messages.extend(trim_orphan_tool_messages(body))
         return messages
+
+    def _history_to_openai(
+        self,
+        m: Message,
+        *,
+        tool_names: dict[str, str],
+        settings: Settings,
+    ) -> dict[str, Any]:
+        """历史消息 → OpenAI 元素；tool 行按开关压缩明细（23 §1.3）。
+
+        压缩豁免配对：tool 行本身不带工具名，按 ``tool_call_id`` 在
+        ``tool_names``（assistant.tool_calls 扫描映射）里查工具名，
+        ``COMPACT_EXEMPT_TOOLS``（kb_search）原样保留（D2 引用来源）；
+        配对不到工具名的行保守压缩（有明细键才动，见 compact_tool_content）。
+        """
+        if m.role == "tool" and tool_names.get(m.tool_call_id or "") not in COMPACT_EXEMPT_TOOLS:
+            return {
+                "role": "tool",
+                "tool_call_id": m.tool_call_id,
+                "content": compact_tool_content(
+                    m.content,
+                    result_id=f"m{m.id}",
+                    keep_chars=settings.orchestrator_tool_result_keep_chars,
+                ),
+            }
+        return self._to_openai(m)
