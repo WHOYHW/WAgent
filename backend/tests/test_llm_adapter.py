@@ -269,6 +269,38 @@ async def test_usage_tail_chunk_tolerated():
     assert chunks[-1].finish_reason == "stop"  # 不提前终止、不影响结果
 
 
+# ---- 文档 23 D4：usage 尾块并入终块 ----
+
+
+async def test_usage_tail_merged_into_final_chunk():
+    fake = FakeOpenAI(
+        [
+            [
+                ns_chunk("好", finish="stop"),
+                SimpleNamespace(
+                    choices=[],
+                    usage=SimpleNamespace(
+                        prompt_tokens=100, completion_tokens=20, total_tokens=120
+                    ),
+                ),
+            ]
+        ]
+    )
+    chunks = await drive(make_adapter(fake), MSG)
+    assert chunks[-1].usage == {
+        "prompt_tokens": 100,
+        "completion_tokens": 20,
+        "total_tokens": 120,
+    }
+
+
+async def test_no_usage_tail_chunk_usage_is_none():
+    """端点未回 usage 尾块 → 终块 usage=None（未计量如实缺省）。"""
+    fake = FakeOpenAI([[ns_chunk("好", finish="stop")]])
+    chunks = await drive(make_adapter(fake), MSG)
+    assert chunks[-1].usage is None
+
+
 # ---- AC-IMPL05-9 流中途异常包装 ----
 
 

@@ -27,6 +27,7 @@ from app.orchestrator.context import (
     normalize_tool_result_mode,
     result_digest,
 )
+from app.orm import AuditLog
 from app.orm import Message as MessageORM
 from app.schemas.conversation import Message
 from app.schemas.meta import AdapterResponse, DegradeStatus, ToolSource
@@ -417,3 +418,62 @@ async def test_compress_probe_window_not_degraded(db):
         db, cfg={"orchestrator_tool_result_mode": TOOL_RESULT_MODE_DEGRADE}
     )
     assert len(client.calls) == 4
+
+
+async def test_usage_accumulated_in_turn_audit(db):
+    """D4/S4：多请求 usage 逐终块累计进 turn_complete 审计（未计量不冒充 0）。
+
+    脚本形状：一次 stream() = 一次 LLM 请求；工具调用流 + 文本收尾流
+    共两次请求，usage 应跨请求求和。
+    """
+    script = [
+        [
+            LLMChunk(
+                tool_calls=[
+                    ToolCallRequest(
+                        id="c1",
+                        name="timetable_query",
+                        arguments=json.dumps(_TOOL_ARGS["timetable_query"]),
+                    )
+                ],
+                finish_reason="tool_calls",
+                usage={"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
+            )
+        ],
+        [
+            LLMChunk(
+                delta="已为你查询完毕。",
+                finish_reason="stop",
+                usage={"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55},
+            )
+        ],
+    ]
+    orch, *_ = make_orch(db, script, edu=StaleEduAdapter())
+    await collect(orch.run(STUDENT, "你好"))
+
+    rows = list(
+        (
+            await db.execute(select(AuditLog).where(AuditLog.action == "turn_complete"))
+        ).scalars().all()
+    )
+    assert len(rows) == 1
+    assert rows[0].args_digest["usage"] == {
+        "prompt_tokens": 150,
+        "completion_tokens": 15,
+        "total_tokens": 165,
+    }
+
+
+async def test_usage_absent_keeps_audit_digest_without_usage_key(db):
+    """端点未回 usage → 审计 digest 不含 usage 键（计量口径如实缺省）。"""
+    script = [[LLMChunk(delta="你好", finish_reason="stop")]]
+    orch, *_ = make_orch(db, script)
+    await collect(orch.run(STUDENT, "你好"))
+
+    rows = list(
+        (
+            await db.execute(select(AuditLog).where(AuditLog.action == "turn_complete"))
+        ).scalars().all()
+    )
+    assert len(rows) == 1
+    assert "usage" not in rows[0].args_digest
