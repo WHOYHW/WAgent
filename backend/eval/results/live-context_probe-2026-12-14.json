@@ -1,0 +1,450 @@
+[
+  {
+    "run_id": "20261214T105633Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "full",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 3198,
+      "tool_chars": 0,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105634Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "compact",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 3198,
+      "tool_chars": 0,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105704Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "full",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 6768,
+      "tool_chars": 3925,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105704Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "compact",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 4343,
+      "tool_chars": 1500,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105731Z",
+    "mode": "live",
+    "probe": "context",
+    "tool_result_mode": "full",
+    "llm_model": "qwen-flash",
+    "python": "3.14.7",
+    "turns": [
+      {
+        "turn": 1,
+        "user": "我这周的课程表是什么？",
+        "requests": 2,
+        "prompt_tokens": 3657,
+        "completion_tokens": 169,
+        "cached_tokens": 0,
+        "cached_ratio": 0.0,
+        "ttft_p50_ms": 295
+      },
+      {
+        "turn": 2,
+        "user": "帮我看看在借的图书有哪些？",
+        "requests": 2,
+        "prompt_tokens": 4329,
+        "completion_tokens": 114,
+        "cached_tokens": 0,
+        "cached_ratio": 0.0,
+        "ttft_p50_ms": 302
+      },
+      {
+        "turn": 3,
+        "user": "我上学期的成绩怎么样？",
+        "requests": 2,
+        "prompt_tokens": 4878,
+        "completion_tokens": 98,
+        "cached_tokens": 3776,
+        "cached_ratio": 0.774,
+        "ttft_p50_ms": 347
+      },
+      {
+        "turn": 4,
+        "user": "刚才课表里高等数学是在哪间教室上课？",
+        "requests": 1,
+        "prompt_tokens": 2599,
+        "completion_tokens": 17,
+        "cached_tokens": 2304,
+        "cached_ratio": 0.886,
+        "ttft_p50_ms": 392
+      },
+      {
+        "turn": 5,
+        "user": "我在借的那本书应该什么时候还？",
+        "requests": 1,
+        "prompt_tokens": 2635,
+        "completion_tokens": 62,
+        "cached_tokens": 2560,
+        "cached_ratio": 0.972,
+        "ttft_p50_ms": 292
+      },
+      {
+        "turn": 6,
+        "user": "我上学期的成绩里，哪门课分数最低？",
+        "requests": 1,
+        "prompt_tokens": 2719,
+        "completion_tokens": 52,
+        "cached_tokens": 2368,
+        "cached_ratio": 0.871,
+        "ttft_p50_ms": 279
+      }
+    ]
+  },
+  {
+    "run_id": "20261214T105732Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "full",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 6768,
+      "tool_chars": 3925,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105732Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "compact",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 4343,
+      "tool_chars": 1500,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105755Z",
+    "mode": "live",
+    "probe": "context",
+    "tool_result_mode": "compact",
+    "llm_model": "qwen-flash",
+    "python": "3.14.7",
+    "turns": [
+      {
+        "turn": 1,
+        "user": "我这周的课程表是什么？",
+        "requests": 2,
+        "prompt_tokens": 3657,
+        "completion_tokens": 145,
+        "cached_tokens": 1856,
+        "cached_ratio": 0.508,
+        "ttft_p50_ms": 288
+      },
+      {
+        "turn": 2,
+        "user": "帮我看看在借的图书有哪些？",
+        "requests": 2,
+        "prompt_tokens": 4165,
+        "completion_tokens": 130,
+        "cached_tokens": 1728,
+        "cached_ratio": 0.415,
+        "ttft_p50_ms": 285
+      },
+      {
+        "turn": 3,
+        "user": "我上学期的成绩怎么样？",
+        "requests": 2,
+        "prompt_tokens": 4631,
+        "completion_tokens": 71,
+        "cached_tokens": 3712,
+        "cached_ratio": 0.802,
+        "ttft_p50_ms": 283
+      },
+      {
+        "turn": 4,
+        "user": "刚才课表里高等数学是在哪间教室上课？",
+        "requests": 1,
+        "prompt_tokens": 2451,
+        "completion_tokens": 17,
+        "cached_tokens": 1728,
+        "cached_ratio": 0.705,
+        "ttft_p50_ms": 270
+      },
+      {
+        "turn": 5,
+        "user": "我在借的那本书应该什么时候还？",
+        "requests": 1,
+        "prompt_tokens": 2487,
+        "completion_tokens": 38,
+        "cached_tokens": 2432,
+        "cached_ratio": 0.978,
+        "ttft_p50_ms": 281
+      },
+      {
+        "turn": 6,
+        "user": "我上学期的成绩里，哪门课分数最低？",
+        "requests": 1,
+        "prompt_tokens": 2547,
+        "completion_tokens": 48,
+        "cached_tokens": 2368,
+        "cached_ratio": 0.93,
+        "ttft_p50_ms": 273
+      }
+    ]
+  },
+  {
+    "run_id": "20261214T105756Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "full",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 6768,
+      "tool_chars": 3925,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105756Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "compact",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 4343,
+      "tool_chars": 1500,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105905Z",
+    "mode": "live",
+    "probe": "context",
+    "tool_result_mode": "full",
+    "llm_model": "qwen-flash",
+    "python": "3.14.7",
+    "turns": [
+      {
+        "turn": 1,
+        "user": "我这周的课程表是什么？",
+        "requests": 2,
+        "prompt_tokens": 3657,
+        "completion_tokens": 126,
+        "cached_tokens": 0,
+        "cached_ratio": 0.0,
+        "ttft_p50_ms": 423,
+        "answer": "你这周的课程安排如下：\n\n- **课程名称**：高等数学  \n  **课程代码**：MA101  \n  **授课老师**：张老师  \n  **上课地点**：一教-101  \n  **上课时间**：周一 第1-2节（第1-16周）  \n\n该数据来自系统，为最新信息。"
+      },
+      {
+        "turn": 2,
+        "user": "帮我看看在借的图书有哪些？",
+        "requests": 2,
+        "prompt_tokens": 4243,
+        "completion_tokens": 106,
+        "cached_tokens": 0,
+        "cached_ratio": 0.0,
+        "ttft_p50_ms": 412,
+        "answer": "你当前在借的图书如下：\n\n- **书名**：三体  \n  **条码号**：01020  \n  **到期日**：2026-12-17  \n  **可续借**：是（已可续借0次，剩余续借次数为0）\n\n如需续借，请回复“确认续借”，我将为你处理。"
+      },
+      {
+        "turn": 3,
+        "user": "我上学期的成绩怎么样？",
+        "requests": 2,
+        "prompt_tokens": 4771,
+        "completion_tokens": 78,
+        "cached_tokens": 0,
+        "cached_ratio": 0.0,
+        "ttft_p50_ms": 335,
+        "answer": "你上学期（2025-2026-1学期）的成绩暂未查询到，可能尚未发布或数据未同步。建议关注教务系统更新，或咨询所在学院教务办获取准确信息。"
+      },
+      {
+        "turn": 4,
+        "user": "刚才课表里高等数学是在哪间教室上课？",
+        "requests": 1,
+        "prompt_tokens": 2528,
+        "completion_tokens": 17,
+        "cached_tokens": 0,
+        "cached_ratio": 0.0,
+        "ttft_p50_ms": 303,
+        "answer": "高等数学课程的上课地点是：**一教-101**。"
+      },
+      {
+        "turn": 5,
+        "user": "我在借的那本书应该什么时候还？",
+        "requests": 1,
+        "prompt_tokens": 2564,
+        "completion_tokens": 40,
+        "cached_tokens": 2496,
+        "cached_ratio": 0.973,
+        "ttft_p50_ms": 280,
+        "answer": "你借阅的《三体》一书，到期日为 **2026年12月17日**，请在此日期前归还，以免产生逾期记录。"
+      },
+      {
+        "turn": 6,
+        "user": "我上学期的成绩里，哪门课分数最低？",
+        "requests": 1,
+        "prompt_tokens": 2626,
+        "completion_tokens": 45,
+        "cached_tokens": 2496,
+        "cached_ratio": 0.95,
+        "ttft_p50_ms": 282,
+        "answer": "我无法查询你上学期各课程的具体分数，也无法判断哪门课分数最低。成绩详情请以教务系统发布的正式成绩单为准，建议登录教务系统查看或咨询所在学院教务办。"
+      }
+    ]
+  },
+  {
+    "run_id": "20261214T105906Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "full",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 6768,
+      "tool_chars": 3925,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105906Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "compact",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 4343,
+      "tool_chars": 1500,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105926Z",
+    "mode": "live",
+    "probe": "context",
+    "tool_result_mode": "compact",
+    "llm_model": "qwen-flash",
+    "python": "3.14.7",
+    "turns": [
+      {
+        "turn": 1,
+        "user": "我这周的课程表是什么？",
+        "requests": 2,
+        "prompt_tokens": 3657,
+        "completion_tokens": 148,
+        "cached_tokens": 3520,
+        "cached_ratio": 0.963,
+        "ttft_p50_ms": 416,
+        "answer": "你这周的课程安排如下：\n\n- **课程名称**：高等数学  \n  **课程代码**：MA101  \n  **授课老师**：张老师  \n  **上课地点**：一教-101  \n  **上课时间**：周一 第1-2节  \n  **周期**：第1-16周  \n\n该数据来自实时系统，最新同步于 2026-12-14 10:59。"
+      },
+      {
+        "turn": 2,
+        "user": "帮我看看在借的图书有哪些？",
+        "requests": 2,
+        "prompt_tokens": 4167,
+        "completion_tokens": 111,
+        "cached_tokens": 3456,
+        "cached_ratio": 0.829,
+        "ttft_p50_ms": 278,
+        "answer": "你当前在借的图书如下：\n\n- **书名**：三体  \n  **条码号**：01020  \n  **到期日**：2026-12-17  \n  **可续借**：是（已可续借0次，剩余0次）  \n\n该数据来自实时系统，最新同步于 2026-12-14 10:59。"
+      },
+      {
+        "turn": 3,
+        "user": "我上学期的成绩怎么样？",
+        "requests": 2,
+        "prompt_tokens": 4599,
+        "completion_tokens": 61,
+        "cached_tokens": 1728,
+        "cached_ratio": 0.376,
+        "ttft_p50_ms": 314,
+        "answer": "你上学期（2025-2026-1）的成绩尚未发布，暂无数据。建议关注教务系统后续通知。"
+      },
+      {
+        "turn": 4,
+        "user": "刚才课表里高等数学是在哪间教室上课？",
+        "requests": 1,
+        "prompt_tokens": 2425,
+        "completion_tokens": 17,
+        "cached_tokens": 1728,
+        "cached_ratio": 0.713,
+        "ttft_p50_ms": 381,
+        "answer": "高等数学课程的上课地点是：**一教-101**。"
+      },
+      {
+        "turn": 5,
+        "user": "我在借的那本书应该什么时候还？",
+        "requests": 1,
+        "prompt_tokens": 2461,
+        "completion_tokens": 40,
+        "cached_tokens": 0,
+        "cached_ratio": 0.0,
+        "ttft_p50_ms": 345,
+        "answer": "你借阅的《三体》一书，到期日为 **2026年12月17日**，请在此日期前归还，以免产生逾期记录。"
+      },
+      {
+        "turn": 6,
+        "user": "我上学期的成绩里，哪门课分数最低？",
+        "requests": 1,
+        "prompt_tokens": 2523,
+        "completion_tokens": 40,
+        "cached_tokens": 0,
+        "cached_ratio": 0.0,
+        "ttft_p50_ms": 459,
+        "answer": "你上学期（2025-2026-1）的成绩尚未发布，暂无数据。无法判断哪门课程分数最低。建议关注教务系统后续通知。"
+      }
+    ]
+  },
+  {
+    "run_id": "20261214T105926Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "full",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 6768,
+      "tool_chars": 3925,
+      "max_message_chars": 881
+    }
+  },
+  {
+    "run_id": "20261214T105927Z",
+    "mode": "fake-fallback",
+    "probe": "context",
+    "tool_result_mode": "compact",
+    "scenario": "summarizer raises -> 60-row probe window",
+    "context_stats": {
+      "messages": 61,
+      "chars": 4343,
+      "tool_chars": 1500,
+      "max_message_chars": 881
+    }
+  }
+]
