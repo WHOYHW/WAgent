@@ -28,6 +28,15 @@ from ..schemas.conversation import Message
 from ..security import make_idempotency_key
 from ..tools import ToolContext, ToolRegistry
 from ..tools.base import _mask_args
+from .context import (
+    DEGRADE_EXEMPT_TOOLS,
+    TOOL_RESULT_MODE_FULL,
+    degrade_tool_messages,
+    normalize_tool_result_mode,
+)
+from .context import (
+    result_digest as _result_digest,  # 23：自 context 迁入，别名保持调用方不变
+)
 from .events import Event, EventType, LLMChunk, LLMClient, ToolCallRequest
 from .guardrail_assets import (
     BLOCKED_REPLY_TEMPLATES,
@@ -91,15 +100,6 @@ def _find_last_renew_call(
     return None
 
 
-def _result_digest(dumped: dict[str, Any]) -> dict[str, Any]:
-    """tool_result 事件只放摘要级结果（如 {count: 5}），不搬运大 payload。"""
-    digest: dict[str, Any] = {}
-    for key in ("items", "results"):
-        if isinstance(dumped.get(key), list):
-            digest["count"] = len(dumped[key])
-    return digest
-
-
 class Orchestrator:
     """M2 编排核心。请求级实例（registry.services 内含请求级 db 会话），
     由子任务 4 的 FastAPI 依赖注入构造。"""
@@ -118,6 +118,10 @@ class Orchestrator:
         self.llm = llm
         self.system_prompt = system_prompt
         self.settings = settings or store.settings
+        # 上下文工程开关（23 §3.4 D5）：装配期解析一次，非法值回退 full
+        self.tool_result_mode = normalize_tool_result_mode(
+            self.settings.orchestrator_tool_result_mode
+        )
 
     # ---- 唯一公开入口 ----
 
@@ -172,7 +176,7 @@ class Orchestrator:
                 # 失败降级：以 probe 为上下文继续（最近 60 条，必含本轮 user 消息）
 
             # ---- F4/F5 Agent Loop（含熔断状态机）----
-            messages = self._build_llm_messages(history)
+            messages = self._build_llm_messages(self._assemble_history(history))
             async for ev in self._agent_loop(
                 student_id, session, messages, user_input, history,
                 trace_id, compressed,
@@ -679,6 +683,18 @@ class Orchestrator:
             logger.exception("turn_complete_audit_failed")
 
     # ---- 辅助 ----
+
+    def _assemble_history(self, history: list[Message]) -> list[Message]:
+        """组装前的历史降级分派（23 §3.2 D1/D3）。
+
+        只作用于喂给 LLM 的组装视图：``degrade_history`` 模式下历史轮次
+        tool 行压缩为 meta+摘要标记；``full``（默认）原样返回。传给
+        _agent_loop 的 history 本体（_renew_gate 历史查证 / 审计语义）
+        不受影响；压缩探测窗口 probe 亦不降级。
+        """
+        if self.tool_result_mode == TOOL_RESULT_MODE_FULL:
+            return history
+        return degrade_tool_messages(history, exempt_tools=DEGRADE_EXEMPT_TOOLS)
 
     def _llm_tools(self) -> list[dict]:
         """暴露给 LLM 的工具表：剔除编排层确定性路径专用的工具（F4b）。"""

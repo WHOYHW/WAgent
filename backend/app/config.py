@@ -114,6 +114,11 @@ class Settings(BaseSettings):
     orchestrator_llm_timeout_seconds: float = 15.0  # 单次 LLM 流式请求超时（子任务 3 消费）
     orchestrator_history_fetch_limit: int = 60      # 历史探测/上下文窗口（> history_limit
                                                     # 才能检测超阈值；降级时兜住最新消息）
+    # ---- 上下文工程（文档 23 §3.4 D5）----
+    # 历史工具结果降级开关：full（默认，原样回放）| degrade_history（组装时把
+    # 历史 tool 行压缩为 meta+摘要标记）。降级只作用于喂给 LLM 的组装视图，
+    # 存储/审计/恢复面不动（D3）；orchestrator_structured_tool_errors 归文档 24。
+    orchestrator_tool_result_mode: str = "full"
 
     # ---- 知识库检索 RAG（文档 18 §六，K1 v1.2）----
     # D5 总门控：False 时 kb_search 不注册、ingest CLI 拒绝运行（能力上线是运营决策）。
