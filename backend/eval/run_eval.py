@@ -23,6 +23,7 @@ import json
 import platform
 from collections import Counter
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,7 @@ from app.db import make_engine
 from app.kb import FakeEmbedder, HybridRetriever, make_doc_id
 from app.llm.adapter import ArkLLMClient
 from app.orchestrator import EventType, LLMChunk, Orchestrator, ToolCallRequest
+from app.orchestrator.context import measure_messages
 from app.orm import AuditLog, Base, KbChunk
 from app.prompts import PROMPT_VERSION
 from app.schemas.meta import AdapterResponse, DegradeStatus, ToolSource
@@ -195,7 +197,10 @@ class ScriptLLM:
         self.calls: list[dict] = []
 
     async def stream(self, messages, tools=None):
-        self.calls.append({"tools": tools, **_context_stats(messages)})
+        self.calls.append(
+            {"tools": tools, "stats": asdict(measure_messages(messages)),
+             **_context_stats(messages)}
+        )
         for chunk in self.script.pop(0):
             yield chunk
 
@@ -212,7 +217,10 @@ class LoopLLM:
         self.calls: list[dict] = []
 
     async def stream(self, messages, tools=None):
-        self.calls.append({"tools": tools, **_context_stats(messages)})
+        self.calls.append(
+            {"tools": tools, "stats": asdict(measure_messages(messages)),
+             **_context_stats(messages)}
+        )
         if tools is None:  # 熔断后的收尾请求
             yield LLMChunk(delta="查询步骤较多未能完成，请拆分问题。", finish_reason="stop")
             return
@@ -238,11 +246,28 @@ class UsageRecordingLLM:
         self.usages: list[dict[str, int]] = []
 
     async def stream(self, messages, tools=None):
-        self.calls.append({"tools": tools, **_context_stats(messages)})
+        self.calls.append(
+            {"tools": tools, "stats": asdict(measure_messages(messages)),
+             **_context_stats(messages)}
+        )
         async for chunk in self._inner.stream(messages, tools=tools):
             if getattr(chunk, "usage", None):
                 self.usages.append(dict(chunk.usage))
             yield chunk
+
+
+def _context_block(client) -> dict:
+    """上下文度量块（23 §1.4）：每次 stream() 的 ContextStats + 汇总。
+
+    ``total_chars`` 是「降级把上下文砍小多少」的字符级 token 代理（口径
+    注明，不冒充 token 数）；``max_chars`` 定位单条大头（通常是 tool 行）。
+    """
+    calls = [c["stats"] for c in getattr(client, "calls", []) if c.get("stats")]
+    return {
+        "calls": calls,
+        "total_chars": sum(c["chars"] for c in calls),
+        "max_chars": max((c["max_message_chars"] for c in calls), default=0),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -517,6 +542,7 @@ async def run_case(case: Case, *, live: bool) -> dict:
             "llm_calls": llm_calls,
             "tool_result_mode": settings.orchestrator_tool_result_mode,
             "token_ledger": _token_ledger(client, audit),
+            "context": _context_block(client),
         }
 
 

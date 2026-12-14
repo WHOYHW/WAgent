@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -154,7 +155,8 @@ class ArkLLMClient:
             final_reason = finish or "stop"
             yield LLMChunk(finish_reason=final_reason, usage=usage)
 
-        # R3 纪律：只记元数据（模型/块数/结束原因/耗时），不记内容与参数
+        # R3 纪律：只记元数据（模型/块数/结束原因/耗时），不记内容与参数；
+        # prompt_chars 是组装尺寸的字符级 token 代理（23 §1.4），只记长度
         logger.info(
             "llm_stream_done",
             model=model,
@@ -162,6 +164,7 @@ class ArkLLMClient:
             tool_calls=len(acc),
             finish_reason=final_reason,
             latency_ms=int((time.monotonic() - started) * 1000),
+            prompt_chars=len(json.dumps(messages, ensure_ascii=False)),
         )
 
     async def aclose(self) -> None:

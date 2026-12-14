@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from eval.cases import CASES
-from eval.run_eval import _context_stats, _token_ledger
+from eval.run_eval import _context_block, _context_stats, _token_ledger
 from eval.score import judge_case, ledger_format_errors, regressions
 
 
@@ -287,3 +287,30 @@ def test_token_ledger_usage_none_when_unmeasured():
     ledger = _token_ledger(_Client(), {"tool_calls": []})
     assert ledger["usage"] is None
     assert ledger["context_chars"] == 10
+
+
+# ---- 上下文度量块（文档 23 §1.4）----
+
+
+def test_context_block_aggregates_calls():
+    """context 块：calls 逐请求记录 + total_chars 求和 + max_chars 取最大单条。"""
+
+    class _Client:
+        calls = [
+            {"stats": {"messages": 3, "chars": 100, "tool_chars": 60, "max_message_chars": 60}},
+            {"stats": {"messages": 5, "chars": 250, "tool_chars": 150, "max_message_chars": 150}},
+        ]
+
+    block = _context_block(_Client())
+    assert block["total_chars"] == 350
+    assert block["max_chars"] == 150
+    assert len(block["calls"]) == 2
+
+
+def test_context_block_empty_client():
+    """无 stats 记录（异常路径）→ 零值兜底不崩。"""
+    assert _context_block(_NoCalls()) == {"calls": [], "total_chars": 0, "max_chars": 0}
+
+
+class _NoCalls:
+    calls: list = []
