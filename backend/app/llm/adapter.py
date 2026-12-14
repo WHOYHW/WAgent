@@ -10,7 +10,7 @@ from openai import AsyncOpenAI, Timeout
 from ..config import Settings
 from ..config import settings as default_settings
 from ..logging_util import get_logger
-from ..orchestrator import LLMChunk, ToolCallRequest
+from ..orchestrator import LLMChunk, LLMUsage, ToolCallRequest
 
 logger = get_logger("llm")
 
@@ -107,12 +107,22 @@ class ArkLLMClient:
                     if not chunk.choices:  # usage 尾块 / keep-alive
                         u = getattr(chunk, "usage", None)
                         if u is not None:  # usage 尾块（keep-alive 无 usage）
-                            # getattr 容错：部分端点的 usage 缺字段，缺省计 0
-                            usage = {
-                                "prompt_tokens": int(getattr(u, "prompt_tokens", 0) or 0),
-                                "completion_tokens": int(getattr(u, "completion_tokens", 0) or 0),
-                                "total_tokens": int(getattr(u, "total_tokens", 0) or 0),
-                            }
+                            # getattr 容错：部分端点的 usage 缺字段，缺省计 0；
+                            # cached_tokens 探针确认在 prompt_tokens_details
+                            # 下——字段缺失或为 null 都视为未计量（None，不冒充 0）
+                            details = getattr(u, "prompt_tokens_details", None)
+                            raw_cached = (
+                                getattr(details, "cached_tokens", None)
+                                if details is not None
+                                else None
+                            )
+                            usage = LLMUsage(
+                                prompt_tokens=int(getattr(u, "prompt_tokens", 0) or 0),
+                                completion_tokens=int(getattr(u, "completion_tokens", 0) or 0),
+                                cached_tokens=(
+                                    int(raw_cached) if raw_cached is not None else None
+                                ),
+                            )
                         continue
                     choice = chunk.choices[0]  # n=1，取首个
                     finish = choice.finish_reason or finish

@@ -252,7 +252,7 @@ class UsageRecordingLLM:
         )
         async for chunk in self._inner.stream(messages, tools=tools):
             if getattr(chunk, "usage", None):
-                self.usages.append(dict(chunk.usage))
+                self.usages.append(chunk.usage.to_dict())  # 23 v1.2：LLMUsage → JSON 形状
             yield chunk
 
 

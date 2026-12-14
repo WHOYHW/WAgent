@@ -18,6 +18,7 @@ from app.orchestrator import (
     Event,
     EventType,
     LLMChunk,
+    LLMUsage,
     Orchestrator,
     ToolCallRequest,
 )
@@ -1002,13 +1003,13 @@ async def test_usage_accumulated_in_turn_audit(db):
                     arguments=json.dumps(TIMETABLE_ARGS),
                 )],
                 finish_reason="tool_calls",
-                usage={"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
+                usage=LLMUsage(prompt_tokens=100, completion_tokens=10),
             )
         ],
         [
             LLMChunk(
                 delta="已为你查询完毕。", finish_reason="stop",
-                usage={"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55},
+                usage=LLMUsage(prompt_tokens=50, completion_tokens=5),
             )
         ],
     ]
@@ -1020,7 +1021,38 @@ async def test_usage_accumulated_in_turn_audit(db):
     assert rows[0].args_digest["usage"] == {
         "prompt_tokens": 150,
         "completion_tokens": 15,
-        "total_tokens": 165,
+    }
+
+
+async def test_usage_cached_tokens_accumulated_in_audit(db):
+    """缓存命中（cached_tokens）跨请求累计进审计 digest（23 v1.2）。"""
+    script = [
+        [
+            LLMChunk(
+                tool_calls=[ToolCallRequest(
+                    id="c1", name="timetable_query",
+                    arguments=json.dumps(TIMETABLE_ARGS),
+                )],
+                finish_reason="tool_calls",
+                usage=LLMUsage(prompt_tokens=100, completion_tokens=10, cached_tokens=80),
+            )
+        ],
+        [
+            LLMChunk(
+                delta="已为你查询完毕。", finish_reason="stop",
+                usage=LLMUsage(prompt_tokens=50, completion_tokens=5, cached_tokens=30),
+            )
+        ],
+    ]
+    orch, *_ = make_orch(db, script)
+    await collect(orch.run(STUDENT, "你好"))
+
+    rows = await audit_rows(db, "turn_complete")
+    assert len(rows) == 1
+    assert rows[0].args_digest["usage"] == {
+        "prompt_tokens": 150,
+        "completion_tokens": 15,
+        "cached_tokens": 110,
     }
 
 

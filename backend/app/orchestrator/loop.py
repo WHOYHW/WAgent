@@ -40,7 +40,7 @@ from .context import (
 from .context import (
     result_digest as _result_digest,  # 23：自 context 迁入，别名保持调用方不变
 )
-from .events import Event, EventType, LLMChunk, LLMClient, ToolCallRequest
+from .events import Event, EventType, LLMChunk, LLMClient, LLMUsage, ToolCallRequest
 from .guardrail_assets import (
     BLOCKED_REPLY_TEMPLATES,
     HARD_FUSE_SCRIPT,
@@ -708,12 +708,16 @@ class Orchestrator:
             logger.exception("turn_complete_audit_failed")
 
     @staticmethod
-    def _acc_usage(total: dict[str, int], usage: dict[str, int] | None) -> None:
-        """usage 三键累计（None 恒跳过——未计量不冒充 0）。"""
-        if not usage:
+    def _acc_usage(total: dict[str, int], usage: LLMUsage | None) -> None:
+        """usage 累计（None 恒跳过——未计量不冒充 0；cached_tokens 缺省不出键）。"""
+        if usage is None:
             return
-        for key, value in usage.items():
-            total[key] = total.get(key, 0) + value
+        total["prompt_tokens"] = total.get("prompt_tokens", 0) + usage.prompt_tokens
+        total["completion_tokens"] = (
+            total.get("completion_tokens", 0) + usage.completion_tokens
+        )
+        if usage.cached_tokens is not None:
+            total["cached_tokens"] = total.get("cached_tokens", 0) + usage.cached_tokens
 
     # ---- 辅助 ----
 

@@ -14,7 +14,7 @@ import pytest
 
 from app.config import Settings
 from app.llm import ArkLLMClient, LLMNotConfiguredError, LLMStreamError
-from app.orchestrator import EventType, LLMChunk
+from app.orchestrator import EventType, LLMChunk, LLMUsage
 from tests.test_orchestrator import collect, make_orch, token_text, types_of
 
 STUDENT = "20230001"
@@ -269,7 +269,7 @@ async def test_usage_tail_chunk_tolerated():
     assert chunks[-1].finish_reason == "stop"  # 不提前终止、不影响结果
 
 
-# ---- 文档 23 D4：usage 尾块并入终块 ----
+# ---- 文档 23 D4/v1.2：usage 尾块并入终块 ----
 
 
 async def test_usage_tail_merged_into_final_chunk():
@@ -287,11 +287,56 @@ async def test_usage_tail_merged_into_final_chunk():
         ]
     )
     chunks = await drive(make_adapter(fake), MSG)
-    assert chunks[-1].usage == {
-        "prompt_tokens": 100,
-        "completion_tokens": 20,
-        "total_tokens": 120,
-    }
+    assert chunks[-1].usage == LLMUsage(
+        prompt_tokens=100, completion_tokens=20, cached_tokens=None
+    )
+
+
+async def test_usage_tail_carries_cached_tokens():
+    """方舟探针确认：cached_tokens 在 usage.prompt_tokens_details 下。"""
+    fake = FakeOpenAI(
+        [
+            [
+                ns_chunk("好", finish="stop"),
+                SimpleNamespace(
+                    choices=[],
+                    usage=SimpleNamespace(
+                        prompt_tokens=100,
+                        completion_tokens=20,
+                        total_tokens=120,
+                        prompt_tokens_details=SimpleNamespace(cached_tokens=80),
+                    ),
+                ),
+            ]
+        ]
+    )
+    chunks = await drive(make_adapter(fake), MSG)
+    assert chunks[-1].usage == LLMUsage(
+        prompt_tokens=100, completion_tokens=20, cached_tokens=80
+    )
+
+
+async def test_usage_details_present_but_null_cached_is_none():
+    """prompt_tokens_details 存在但 cached_tokens 为 null → None（未计量不冒充 0）。"""
+    fake = FakeOpenAI(
+        [
+            [
+                ns_chunk("好", finish="stop"),
+                SimpleNamespace(
+                    choices=[],
+                    usage=SimpleNamespace(
+                        prompt_tokens=35,
+                        completion_tokens=1,
+                        prompt_tokens_details=SimpleNamespace(cached_tokens=None),
+                    ),
+                ),
+            ]
+        ]
+    )
+    chunks = await drive(make_adapter(fake), MSG)
+    assert chunks[-1].usage == LLMUsage(
+        prompt_tokens=35, completion_tokens=1, cached_tokens=None
+    )
 
 
 async def test_no_usage_tail_chunk_usage_is_none():

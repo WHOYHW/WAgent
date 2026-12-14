@@ -251,7 +251,11 @@ def test_context_stats_buckets_by_role():
 
 
 def test_token_ledger_aggregates_calls_and_usage():
-    """账本跨 stream() 调用聚合：组装尺寸求和、usage 求和、路由汇总。"""
+    """账本跨 stream() 调用聚合：组装尺寸求和、usage 求和、路由汇总。
+
+    usage dict 来自 UsageRecordingLLM（LLMUsage.to_dict()）——total_tokens
+    不再落账本（v1.2：prompt/completion + 可选 cached_tokens）。
+    """
     client_calls = [
         {"context_chars": 100, "role_chars": {"system": 60, "user": 40}},
         {"context_chars": 250, "role_chars": {"system": 60, "user": 40, "tool": 150}},
@@ -260,8 +264,8 @@ def test_token_ledger_aggregates_calls_and_usage():
     class _Client:
         calls = client_calls
         usages = [
-            {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
-            {"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55},
+            {"prompt_tokens": 100, "completion_tokens": 10, "cached_tokens": 60},
+            {"prompt_tokens": 50, "completion_tokens": 5},
         ]
 
     audit = {"tool_calls": [
@@ -273,7 +277,7 @@ def test_token_ledger_aggregates_calls_and_usage():
     assert ledger["context_chars"] == 350
     assert ledger["context_chars_by_role"] == {"system": 120, "user": 80, "tool": 150}
     assert ledger["usage"] == {
-        "prompt_tokens": 150, "completion_tokens": 15, "total_tokens": 165,
+        "prompt_tokens": 150, "completion_tokens": 15, "cached_tokens": 60,
     }
     assert ledger["tool_calls"] == {"timetable_query": 2, "kb_search": 1}
 

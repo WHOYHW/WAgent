@@ -13,7 +13,7 @@
 设计原则（03 §2.1）见 loop.py 模块注释。
 """
 
-from .events import Event, EventType, LLMChunk, LLMClient, ToolCallRequest
+from .events import Event, EventType, LLMChunk, LLMClient, LLMUsage, ToolCallRequest
 from .loop import (
     DEFAULT_SYSTEM_PROMPT,
     LLMStreamFailure,
@@ -26,6 +26,7 @@ __all__ = [
     "EventType",
     "LLMChunk",
     "LLMClient",
+    "LLMUsage",
     "LLMStreamFailure",
     "Orchestrator",
     "ToolCallRequest",

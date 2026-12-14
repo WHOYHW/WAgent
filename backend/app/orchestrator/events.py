@@ -44,6 +44,30 @@ class ToolCallRequest:
 
 
 @dataclass
+class LLMUsage:
+    """单次 LLM 请求的 token 计量（文档 23 v1.2）。
+
+    ``cached_tokens``：命中缓存的 prompt tokens（方舟探针确认字段为
+    ``usage.prompt_tokens_details.cached_tokens``，2026-12-14）；端点未回
+    明细时为 None——未计量如实缺省，不冒充 0。
+    """
+
+    prompt_tokens: int
+    completion_tokens: int
+    cached_tokens: int | None = None
+
+    def to_dict(self) -> dict[str, int]:
+        """审计/账本用的 JSON 形状：cached_tokens 缺省时不出键。"""
+        out = {
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+        }
+        if self.cached_tokens is not None:
+            out["cached_tokens"] = self.cached_tokens
+        return out
+
+
+@dataclass
 class LLMChunk:
     """流式块。约定：delta 与 tool_calls 不同时出现；
     tool_calls（聚合完成态）只出现在流的最后一个块。
@@ -56,7 +80,7 @@ class LLMChunk:
     delta: str | None = None
     tool_calls: list[ToolCallRequest] | None = None
     finish_reason: str | None = None  # "stop" | "tool_calls" | "length"
-    usage: dict[str, int] | None = None  # prompt_tokens / completion_tokens / total_tokens
+    usage: LLMUsage | None = None
 
 
 class LLMClient(Protocol):
