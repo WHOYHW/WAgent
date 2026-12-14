@@ -8,13 +8,20 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from datetime import UTC, datetime
 
 import pytest
 
 from app.orchestrator.context import (
+    COMPACT_EXEMPT_TOOLS,
+    TOOL_RESULT_MODE_COMPACT,
+    TOOL_RESULT_MODE_FULL,
     ContextStats,
     compact_tool_content,
     measure_messages,
+    normalize_tool_result_mode,
+    tool_name_index,
+    trim_orphan_tool_messages,
 )
 
 # ---- measure_messages：组装视图度量 ----
@@ -183,3 +190,79 @@ def test_input_content_not_mutated():
     before = content
     compact_tool_content(content, result_id="m1", keep_chars=100)
     assert content == before  # str 不可变，防御性断言
+
+
+# ---- trim_orphan_tool_messages：孤立 tool 行协议守卫（23 §1.3）----
+
+
+def _m(role: str, content: str = "", seq: int = 1) -> dict:
+    return {"role": role, "content": content}
+
+
+def test_trim_drops_leading_tool_rows_only():
+    msgs = [
+        _m("tool", "孤立1"), _m("tool", "孤立2"),
+        _m("assistant", ""), _m("tool", "配对行"), _m("user", "q"),
+    ]
+    out = trim_orphan_tool_messages(msgs)
+    assert out[0]["role"] == "assistant"
+    assert len(out) == 3  # 只丢开头连续的 tool 行，中间配对 tool 行不动
+
+
+def test_trim_noop_when_window_normal():
+    msgs = [_m("user", "q"), _m("tool", "t")]
+    assert trim_orphan_tool_messages(msgs) == msgs
+
+
+def test_trim_all_tool_rows_returns_empty():
+    assert trim_orphan_tool_messages([_m("tool"), _m("tool")]) == []
+
+
+# ---- normalize / tool_name_index（23 D2/D5）----
+
+
+def test_normalize_tool_result_mode():
+    assert normalize_tool_result_mode(TOOL_RESULT_MODE_FULL) == TOOL_RESULT_MODE_FULL
+    assert normalize_tool_result_mode(TOOL_RESULT_MODE_COMPACT) == TOOL_RESULT_MODE_COMPACT
+    assert normalize_tool_result_mode(None) == TOOL_RESULT_MODE_FULL
+    assert normalize_tool_result_mode("bogus") == TOOL_RESULT_MODE_FULL
+    assert normalize_tool_result_mode("COMPACT") == TOOL_RESULT_MODE_FULL  # 大小写敏感，非法回退
+
+
+def _msg(role: str, content: str = "", *, tool_calls=None, tool_call_id=None, seq=1):
+    from app.schemas.conversation import Message
+
+    return Message(
+        role=role,  # type: ignore[arg-type]
+        content=content,
+        tool_calls=tool_calls,
+        tool_call_id=tool_call_id,
+        id=seq, session_id="s", seq=seq,
+        created_at=datetime.now(UTC),
+    )
+
+
+def test_tool_name_index_pairs_assistant_calls():
+    history = [
+        _msg("assistant", "", tool_calls=[
+            {"id": "c1", "function": {"name": "timetable_query"}},
+            {"id": "k1", "function": {"name": "kb_search"}},
+        ], seq=1),
+        _msg("tool", tool_call_id="c1", seq=2),
+        _msg("tool", tool_call_id="k1", seq=3),
+    ]
+    index = tool_name_index(history)
+    assert index == {"c1": "timetable_query", "k1": "kb_search"}
+    assert "k1" in index and "kb_search" in COMPACT_EXEMPT_TOOLS  # 豁免配对成立
+
+
+def test_tool_name_index_ignores_non_assistant_and_malformed():
+    history = [
+        _msg("tool", tool_call_id="x1", seq=1),  # tool 行自身不产映射
+        _msg("assistant", "", tool_calls=[
+            {"id": "", "function": {"name": "no_id"}},   # 无 id 跳过
+            {"id": "c2"},                                 # 无 function 跳过
+        ], seq=2),
+        _msg("user", "q", seq=3),
+    ]
+    assert tool_name_index(history) == {}

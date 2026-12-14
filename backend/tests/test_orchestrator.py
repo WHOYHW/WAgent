@@ -787,3 +787,248 @@ async def test_turn_complete_audit_on_fused_path(db):
     assert row.llm_model == "test-model"
     assert row.args_digest["budget_exhausted"] is True
     assert row.args_digest["tools_used"] == 6
+
+
+# ---- 文档 23 §1.3：上下文组装（压缩开关 + 孤立 tool 消息协议守卫）----
+
+
+async def test_context_assembly_drops_orphan_tool_messages(db):
+    """窗口以 tool 行开头（父 assistant 在窗口外）→ 组装时丢弃开头孤立 tool 行。
+
+    复现路径：fetch 窗口（orchestrator_history_fetch_limit=60）按条数取尾部
+    且不看角色——第 61 条恰为 assistant(tool_calls) 时，窗口首条即孤立 tool
+    消息，严格 OpenAI 端点会 400（23 §1.3 潜在协议问题，先红后绿）。
+    """
+    orch, client, store, *_ = make_orch(
+        db, [text_script("好的。")], session_history_limit=100
+    )
+    conv = await store.create(STUDENT)
+    # 手工落一段异常结束的残段：assistant(tc) + tool 行，随后 58 条普通消息
+    # ——run() 再追加本轮 user 后共 61 行，fetch 窗口 60 条恰好从 tool 行开始，
+    # assistant(tc) 被挤到窗口外（窗口外第 61 行）
+    residue = [
+        MessageIn(
+            role="assistant",
+            content="",
+            tool_calls=[{
+                "id": "c1", "type": "function",
+                "function": {"name": "timetable_query", "arguments": "{}"},
+            }],
+        ),
+        MessageIn(role="tool", tool_call_id="c1", content=json.dumps({"meta": {}, "items": [1]})),
+    ]
+    fillers = [
+        MessageIn(role="user", content=f" filler{i} " * 3) for i in range(58)
+    ]
+    await store.append_many(conv.session_id, residue + fillers)
+
+    await collect(orch.run(STUDENT, "继续", conv.session_id))
+
+    msgs = client.calls[0]["messages"]
+    non_system = [m for m in msgs if m["role"] != "system"]
+    assert non_system, "组装结果应有非 system 段"
+    assert non_system[0]["role"] != "tool", (
+        "孤立 tool 消息必须被组装守卫丢弃（OpenAI 协议：tool 行必须紧跟"
+        "带对应 tool_calls 的 assistant）"
+    )
+
+
+async def test_compact_mode_evicts_history_tool_results_only(db):
+    """compact 模式：第二轮历史 tool 行 archived（明细逐出），当前轮全量。
+
+    第一轮 timetable_query 返回 2 条：第一轮第二次请求的 tool 行含完整
+    items；第二轮首请求里同一条历史 tool 行为 archived 骨架且不含完整明细。
+    """
+    from app.schemas.meta import AdapterResponse, DegradeStatus, ToolSource
+    from app.schemas.timetable import TimetableItem
+
+    class _TwoItemEdu:
+        source = ToolSource.EDU_SYSTEM
+
+        async def fetch_timetable(self, student_id, start_date, end_date, course_name=None):
+            items = [
+                TimetableItem(
+                    course_name="高等数学", course_code="MA101", teacher="张老师",
+                    location="一教-101", weekday=1, period_start=1, period_end=2,
+                    weeks="1-16 周",
+                ),
+                TimetableItem(
+                    course_name="大学英语", course_code="EN102", teacher="李老师",
+                    location="二教-201", weekday=3, period_start=3, period_end=4,
+                    weeks="1-16 周",
+                ),
+            ]
+            return AdapterResponse(
+                data=items, degrade_status=DegradeStatus.LIVE_OK,
+                synced_at=datetime.now(UTC), source=self.source,
+            )
+
+        async def fetch_grades(self, student_id, term=None, course_name=None):
+            return AdapterResponse(
+                data=[], degrade_status=DegradeStatus.LIVE_OK,
+                synced_at=datetime.now(UTC), source=self.source,
+            )
+
+        async def aclose(self) -> None:
+            return None
+
+    script = [
+        tool_call_script("timetable_query", TIMETABLE_ARGS, call_id="c1"),
+        text_script("已为你查询完毕。"),
+        text_script("明天也有课。"),
+    ]
+    orch, client, *_ = make_orch(
+        db, script, edu=_TwoItemEdu(), orchestrator_tool_result_mode="compact"
+    )
+    first = await collect(orch.run(STUDENT, "这周有什么课"))
+    sid = find_event(first, EventType.DONE).data["session_id"]
+    await collect(orch.run(STUDENT, "那么明天呢", sid))
+
+    # 第一轮第二次请求（calls[1]）：当前轮 tool 行全量，items 明细在
+    turn1_post = [m for m in client.calls[1]["messages"] if m["role"] == "tool"]
+    assert turn1_post, "当前轮应有 tool 行"
+    dumped = json.loads(turn1_post[0]["content"])
+    assert dumped["items"] and "archived" not in dumped
+
+    # 第二轮首请求（calls[2]）：同一条历史 tool 行 → archived 骨架
+    turn2_first = [m for m in client.calls[2]["messages"] if m["role"] == "tool"]
+    assert turn2_first, "第二轮历史应有第一轮的 tool 行"
+    archived = json.loads(turn2_first[0]["content"])
+    assert archived["archived"] is True
+    assert archived["count"] == 2
+    assert "items" not in archived  # 完整明细被逐出（preview 只留前 1~2 条）
+
+
+async def test_compact_mode_keeps_meta_and_kb_and_failures(db):
+    """compact 模式豁免面：stale meta 保留 / kb_search 原样 / 失败文案原样。"""
+    orch, client, store, *_ = make_orch(
+        db, [text_script("好的。")], orchestrator_tool_result_mode="compact"
+    )
+    conv = await store.create(STUDENT)
+    big_kb = json.dumps(
+        {"meta": {"source": "kb"}, "results": [f"转专业条款{i}" * 30 for i in range(4)]},
+        ensure_ascii=False,
+    )
+    stale_tt = json.dumps(
+        {
+            "meta": {
+                "is_stale": True, "degrade_status": "stale_cache",
+                "synced_at": "2026-12-14T06:00:00Z", "source": "edu_system",
+            },
+            "items": [f"课表条目{i}" * 30 for i in range(3)],
+        },
+        ensure_ascii=False,
+    )
+    await store.append_many(conv.session_id, [
+        MessageIn(
+            role="assistant", content="",
+            tool_calls=[
+                {"id": "k1", "type": "function",
+                 "function": {"name": "kb_search", "arguments": "{}"}},
+                {"id": "c1", "type": "function",
+                 "function": {"name": "timetable_query", "arguments": "{}"}},
+                {"id": "c2", "type": "function",
+                 "function": {"name": "timetable_query", "arguments": "{}"}},
+            ],
+        ),
+        MessageIn(role="tool", tool_call_id="k1", content=big_kb),
+        MessageIn(role="tool", tool_call_id="c1", content=stale_tt),
+        MessageIn(role="tool", tool_call_id="c2", content="调用失败：图书馆系统超时"),
+    ])
+
+    await collect(orch.run(STUDENT, "继续", conv.session_id))
+
+    tool_rows = {
+        m["tool_call_id"]: m["content"]
+        for m in client.calls[0]["messages"] if m["role"] == "tool"
+    }
+    # kb_search 豁免：逐字原样（引用来源不丢）
+    assert json.loads(tool_rows["k1"]) == json.loads(big_kb)
+    # timetable 长结果压缩：archived 骨架 + meta 逐字段保留（提示词规则 2 触发依据）
+    stale = json.loads(tool_rows["c1"])
+    assert stale["archived"] is True
+    assert stale["meta"]["is_stale"] is True
+    assert stale["meta"]["degrade_status"] == "stale_cache"
+    assert "items" not in stale
+    # 失败文案（非 JSON）原样
+    assert tool_rows["c2"] == "调用失败：图书馆系统超时"
+
+
+async def test_full_mode_context_byte_identical(db):
+    """回归锚：默认 full 模式 tool 消息内容与落库 JSON 逐字相同（零行为变化）。"""
+    orch, client, store, *_ = make_orch(db, [text_script("好的。")])
+    conv = await store.create(STUDENT)
+    payload = json.dumps(
+        {"meta": {"is_stale": False}, "items": [f"明细{i}" * 50 for i in range(5)]},
+        ensure_ascii=False,
+    )
+    await store.append_many(conv.session_id, [
+        MessageIn(
+            role="assistant", content="",
+            tool_calls=[{"id": "c1", "type": "function",
+                         "function": {"name": "timetable_query", "arguments": "{}"}}],
+        ),
+        MessageIn(role="tool", tool_call_id="c1", content=payload),
+    ])
+
+    await collect(orch.run(STUDENT, "继续", conv.session_id))
+
+    tool_rows = [m for m in client.calls[0]["messages"] if m["role"] == "tool"]
+    assert tool_rows[0]["content"] == payload  # 组装视图逐字相同
+    rows = (
+        await db.execute(
+            select(Message)
+            .where(Message.session_id == conv.session_id)
+            .where(Message.role == "tool")
+        )
+    ).scalars().all()
+    assert rows[0].content == payload  # 存储层逐字相同（存储不动的回归锚）
+
+
+# ---- 文档 23 D4：usage 累计进 turn_complete 审计（自 test_context_degrade 迁入）----
+
+
+async def test_usage_accumulated_in_turn_audit(db):
+    """多请求 usage 逐终块累计（未计量不冒充 0）。
+
+    脚本形状：一次 stream() = 一次 LLM 请求；工具调用流 + 文本收尾流
+    共两次请求，usage 应跨请求求和。
+    """
+    script = [
+        [
+            LLMChunk(
+                tool_calls=[ToolCallRequest(
+                    id="c1", name="timetable_query",
+                    arguments=json.dumps(TIMETABLE_ARGS),
+                )],
+                finish_reason="tool_calls",
+                usage={"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
+            )
+        ],
+        [
+            LLMChunk(
+                delta="已为你查询完毕。", finish_reason="stop",
+                usage={"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55},
+            )
+        ],
+    ]
+    orch, *_ = make_orch(db, script)
+    await collect(orch.run(STUDENT, "你好"))
+
+    rows = await audit_rows(db, "turn_complete")
+    assert len(rows) == 1
+    assert rows[0].args_digest["usage"] == {
+        "prompt_tokens": 150,
+        "completion_tokens": 15,
+        "total_tokens": 165,
+    }
+
+
+async def test_usage_absent_keeps_audit_digest_without_usage_key(db):
+    """端点未回 usage → 审计 digest 不含 usage 键（计量口径如实缺省）。"""
+    orch, *_ = make_orch(db, [text_script("你好。")])
+    await collect(orch.run(STUDENT, "你好"))
+
+    rows = await audit_rows(db, "turn_complete")
+    assert len(rows) == 1
+    assert "usage" not in rows[0].args_digest
