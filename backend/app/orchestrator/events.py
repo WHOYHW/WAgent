@@ -46,11 +46,17 @@ class ToolCallRequest:
 @dataclass
 class LLMChunk:
     """流式块。约定：delta 与 tool_calls 不同时出现；
-    tool_calls（聚合完成态）只出现在流的最后一个块。"""
+    tool_calls（聚合完成态）只出现在流的最后一个块。
+
+    ``usage``（文档 23 D4 协议加法）：token 计量，仅在适配器开启
+    ``llm_stream_include_usage`` 且端点支持 usage 尾块时由**终块**携带；
+    None = 未计量。消费方只读终块，中间块恒为 None。
+    """
 
     delta: str | None = None
     tool_calls: list[ToolCallRequest] | None = None
     finish_reason: str | None = None  # "stop" | "tool_calls" | "length"
+    usage: dict[str, int] | None = None  # prompt_tokens / completion_tokens / total_tokens
 
 
 class LLMClient(Protocol):

@@ -365,6 +365,7 @@ class Orchestrator:
         ctx = self._make_ctx(student_id, session)
         used = 0
         fused = False
+        usage_total: dict[str, int] = {}  # 23 D4：本轮各请求 usage 累计（终块计量）
         while True:
             if fused:
                 # ---- 收尾请求：至多一次，不带 tools；幻觉 tool_calls 一律忽略 ----
@@ -379,6 +380,7 @@ class Orchestrator:
                             yield self._emit(
                                 EventType.TOKEN, {"delta": chunk.delta}, session
                             )
+                        self._acc_usage(usage_total, chunk.usage)
                 except Exception:
                     # ③ 硬兜底：固定文案分片为 token 事件
                     logger.exception("fuse_finalize_failed")
@@ -389,6 +391,7 @@ class Orchestrator:
                 await self._audit_turn_complete(
                     student_id, session, trace_id,
                     tools_used=used, compressed=compressed, budget_exhausted=True,
+                    usage=usage_total or None,
                 )
                 yield self._emit(
                     EventType.DONE,
@@ -415,6 +418,7 @@ class Orchestrator:
                     if chunk.delta:
                         text += chunk.delta
                         yield self._emit(EventType.TOKEN, {"delta": chunk.delta}, session)
+                    self._acc_usage(usage_total, chunk.usage)
                     final = chunk
             except Exception as exc:
                 if used == 0:
@@ -471,6 +475,7 @@ class Orchestrator:
             await self._audit_turn_complete(
                 student_id, session, trace_id,
                 tools_used=used, compressed=compressed, budget_exhausted=False,
+                usage=usage_total or None,
             )
             yield self._emit(
                 EventType.DONE,
@@ -653,6 +658,7 @@ class Orchestrator:
         tools_used: int,
         compressed: bool,
         budget_exhausted: bool,
+        usage: dict[str, int] | None = None,
     ) -> None:
         """对话收尾审计（任务 17 前置的归因闭环）。
 
@@ -660,27 +666,40 @@ class Orchestrator:
         conversation_message.trace_id 同源），prompt_version × llm_model
         定位"哪版提示词 × 哪个模型"产生了这轮行为；工具调用明细由
         tools/base.py 各自留痕，此处只做轮级汇总。审计失败不阻断收尾。
+        ``usage``（文档 23 D4）：本轮各请求 token 计量累计，端点未回
+        usage 尾块时为 None（计量口径如实缺省，不冒充 0）。
         """
         # O1 打点：轮三态（正常完成 / 熔断 fused），贴审计同位。
         obs_metrics.inc_chat_turn(blocked=False, fused=budget_exhausted)
+        args_digest: dict[str, Any] = {
+            "trace_id": trace_id,
+            "tools_used": tools_used,
+            "compressed": compressed,
+            "budget_exhausted": budget_exhausted,
+        }
+        if usage:
+            args_digest["usage"] = usage
         try:
             await write_audit(
                 self.store.db,
                 action="turn_complete",
                 student_id=student_id,
                 session_id=session.session_id,
-                args_digest={
-                    "trace_id": trace_id,
-                    "tools_used": tools_used,
-                    "compressed": compressed,
-                    "budget_exhausted": budget_exhausted,
-                },
+                args_digest=args_digest,
                 result="ok",
                 prompt_version=PROMPT_VERSION,
                 llm_model=self.settings.llm_model,
             )
         except Exception:
             logger.exception("turn_complete_audit_failed")
+
+    @staticmethod
+    def _acc_usage(total: dict[str, int], usage: dict[str, int] | None) -> None:
+        """usage 三键累计（None 恒跳过——未计量不冒充 0）。"""
+        if not usage:
+            return
+        for key, value in usage.items():
+            total[key] = total.get(key, 0) + value
 
     # ---- 辅助 ----
 

@@ -96,13 +96,22 @@ class ArkLLMClient:
 
         acc: dict[int, _ToolCallAcc] = {}  # index → 聚合器（dict 保插入序）
         finish: str | None = None
+        usage: dict[str, int] | None = None  # 23 D4：usage 尾块缓存，并入终块
         n_chunks = 0
         started = time.monotonic()
         try:
             stream = await client.chat.completions.create(**kwargs)
             async with stream:  # 任意退出路径（含消费者弃流）都关底层流
                 async for chunk in stream:
-                    if not chunk.choices:  # usage 尾块 / keep-alive，跳过
+                    if not chunk.choices:  # usage 尾块 / keep-alive
+                        u = getattr(chunk, "usage", None)
+                        if u is not None:  # usage 尾块（keep-alive 无 usage）
+                            # getattr 容错：部分端点的 usage 缺字段，缺省计 0
+                            usage = {
+                                "prompt_tokens": int(getattr(u, "prompt_tokens", 0) or 0),
+                                "completion_tokens": int(getattr(u, "completion_tokens", 0) or 0),
+                                "total_tokens": int(getattr(u, "total_tokens", 0) or 0),
+                            }
                         continue
                     choice = chunk.choices[0]  # n=1，取首个
                     finish = choice.finish_reason or finish
@@ -128,7 +137,8 @@ class ArkLLMClient:
                 f"ark_stream_failed: {exc.__class__.__name__}: {exc}"
             ) from exc
 
-        # ---- 终块：恰好一个，聚合态 ----
+        # ---- 终块：恰好一个，聚合态（usage 尾块在 choices 终块之后到达，
+        # 故在流结束后并入终块传出——消费方只需读 final.usage）----
         if acc:
             calls = [
                 ToolCallRequest(
@@ -139,10 +149,10 @@ class ArkLLMClient:
                 for idx, a in sorted(acc.items())  # 按 index 排序，输出确定
             ]
             final_reason = finish or "tool_calls"
-            yield LLMChunk(tool_calls=calls, finish_reason=final_reason)
+            yield LLMChunk(tool_calls=calls, finish_reason=final_reason, usage=usage)
         else:
             final_reason = finish or "stop"
-            yield LLMChunk(finish_reason=final_reason)
+            yield LLMChunk(finish_reason=final_reason, usage=usage)
 
         # R3 纪律：只记元数据（模型/块数/结束原因/耗时），不记内容与参数
         logger.info(
