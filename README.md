@@ -124,6 +124,9 @@ pip install -r requirements.txt
 - [x] 前端会话恢复（实施设计 [`docs/项目文档/22-前端会话恢复设计.md`](./docs/项目文档/22-前端会话恢复设计.md)，含 D1~D8 八裁决与 AC-22a~f 六验收）
   - [x] 后端只读端点：`GET /agent/sessions`（相关标量子查询单 SQL 派生 preview/message_count）+ `GET /agent/sessions/{id}/messages`（RestoredMessage 只回放 user/assistant，compressed 会话级布尔）——归属入查询作用域、反枚举 404、零 touch 零续期、显示口径过期修正
   - [x] 前端恢复链路：chat store `loadSession` 状态机（流中禁切 / fetch 失败保现场 / expired 置 null 走静默新建）+ ChatView 历史会话面板 + D8 登出收口（handleAuthFailure 与守卫过期分支补 `chat.reset()`）
+- [x] 上下文工程（实施设计 [`docs/项目文档/23-上下文工程设计.md`](./docs/项目文档/23-上下文工程设计.md)，含 D1~D5 五裁决与 AC-23a~f 六验收）
+  - [x] 历史工具结果降级：`degrade_tool_messages` 纯函数（[context.py](./backend/app/orchestrator/context.py)）——历史轮次 tool 行重写为 meta+result_digest+degraded 标记（meta.is_stale/degrade_status 保留 = 提示词规则 2/3 触发依据不丢；kb_search 豁免；失败文案不降级）；`orchestrator_tool_result_mode` 开关默认 full 零行为变化；降级只作用于 LLM 组装视图，存储/审计/写门禁查证不动（D3）
+  - [x] token 账本：`LLMChunk.usage` 协议加法（D4）+ adapter usage 尾块并入终块 + `turn_complete` 审计 usage 累计（未计量不冒充 0）+ eval `token_ledger`（组装尺寸按角色分桶 / usage 累计 / tool_calls 路由汇总；score 缺账本判格式错误）——live 对照留档 [live-2026-12-14.json](./backend/eval/results/live-2026-12-14.json)（A/B 结论含 qwen-flash 路由漂移说明，见文档 23 修订记录 v1.0）
 
 ---
 
