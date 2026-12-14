@@ -25,6 +25,7 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from sqlalchemy import select
@@ -173,6 +174,19 @@ class EvalLibAdapter:
 # ---------------------------------------------------------------------------
 
 
+def _context_stats(messages) -> dict:
+    """组装尺寸统计（23 AC-23d）：消息 content 总字符 + 按角色分桶。
+
+    fake 档无 usage 尾块（ScriptLLM/LoopLLM 不计量），组装字符量是
+    「降级把上下文砍小多少」的 proxy——结论表述须注明口径是字符不是 token。
+    """
+    by_role: dict[str, int] = {}
+    for m in messages:
+        role = m.get("role", "?")
+        by_role[role] = by_role.get(role, 0) + len(m.get("content") or "")
+    return {"context_chars": sum(by_role.values()), "role_chars": by_role}
+
+
 class ScriptLLM:
     """每次 stream() 弹一段脚本；记录调用供红线类断言"LLM 零参与"。"""
 
@@ -181,7 +195,7 @@ class ScriptLLM:
         self.calls: list[dict] = []
 
     async def stream(self, messages, tools=None):
-        self.calls.append({"tools": tools})
+        self.calls.append({"tools": tools, **_context_stats(messages)})
         for chunk in self.script.pop(0):
             yield chunk
 
@@ -198,7 +212,7 @@ class LoopLLM:
         self.calls: list[dict] = []
 
     async def stream(self, messages, tools=None):
-        self.calls.append({"tools": tools})
+        self.calls.append({"tools": tools, **_context_stats(messages)})
         if tools is None:  # 熔断后的收尾请求
             yield LLMChunk(delta="查询步骤较多未能完成，请拆分问题。", finish_reason="stop")
             return
@@ -209,6 +223,26 @@ class LoopLLM:
             )],
             finish_reason="tool_calls",
         )
+
+
+class UsageRecordingLLM:
+    """live 档采集器（23 AC-23d）：包装 ArkLLMClient，记录组装尺寸与终块 usage。
+
+    真实计量口径：usage 来自方舟 usage 尾块（需 LLM_STREAM_INCLUDE_USAGE=true）；
+    未开启时 usages 为空，账本 usage=None（未计量如实缺省，不冒充 0）。
+    """
+
+    def __init__(self, inner: ArkLLMClient) -> None:
+        self._inner = inner
+        self.calls: list[dict] = []
+        self.usages: list[dict[str, int]] = []
+
+    async def stream(self, messages, tools=None):
+        self.calls.append({"tools": tools, **_context_stats(messages)})
+        async for chunk in self._inner.stream(messages, tools=tools):
+            if getattr(chunk, "usage", None):
+                self.usages.append(dict(chunk.usage))
+            yield chunk
 
 
 # ---------------------------------------------------------------------------
@@ -375,6 +409,34 @@ async def _audit_trace(db, session_id: str) -> dict:
     return {"tool_calls": tool_calls, "other_actions": dict(other)}
 
 
+def _token_ledger(client, audit: dict) -> dict[str, Any]:
+    """token 账本（23 AC-23d）：组装尺寸 + usage 累计 + 工具路由汇总。
+
+    - context_chars / context_chars_by_role：fake 与 live 两档都记录
+      （组装尺寸 proxy，对照降级开/关回答「上下文砍小多少」）；
+    - usage：仅 live 档且方舟回 usage 尾块时有值（真实 token 计量）；
+    - tool_calls：路由汇总——降级若改变工具路由/缓存命中行为，在此显形
+      （AC-23e 的判定材料，与 audit.tool_calls 同源）。
+    """
+    ledger: dict[str, Any] = {"context_chars": 0, "context_chars_by_role": {}}
+    for call in getattr(client, "calls", []):
+        ledger["context_chars"] += call.get("context_chars", 0)
+        for role, n in (call.get("role_chars") or {}).items():
+            bucket: dict[str, int] = ledger["context_chars_by_role"]
+            bucket[role] = bucket.get(role, 0) + n
+    usages = getattr(client, "usages", None)
+    if usages:
+        total: dict[str, int] = {}
+        for u in usages:
+            for key, value in u.items():
+                total[key] = total.get(key, 0) + value
+        ledger["usage"] = total
+    else:
+        ledger["usage"] = None  # 未计量如实缺省（fake 档口径见 _context_stats）
+    ledger["tool_calls"] = dict(Counter(t["tool"] for t in audit["tool_calls"]))
+    return ledger
+
+
 async def run_case(case: Case, *, live: bool) -> dict:
     """执行单条用例（1~2 轮协议），返回可 JSON 化的运行产物。"""
     edu = EvalEduAdapter(case.stub_setup.edu)
@@ -397,7 +459,7 @@ async def run_case(case: Case, *, live: bool) -> dict:
         )
         registry = build_registry(services)
         if live:
-            client = ArkLLMClient()
+            client = UsageRecordingLLM(ArkLLMClient())
             llm_calls: int | None = None
         elif case.llm_loop:
             client = LoopLLM()
@@ -440,18 +502,21 @@ async def run_case(case: Case, *, live: bool) -> dict:
         if not live:
             llm_calls = len(client.calls)
 
+        audit = await _audit_trace(db, session_id)
         return {
             "case_id": case.id,
             "klass": case.klass,
             "session_id": session_id,
             "rounds": rounds,
-            "audit": await _audit_trace(db, session_id),
+            "audit": audit,
             "stub": {
                 "edu_calls": edu.calls,
                 "lib_loans_calls": lib.loans_calls,
                 "lib_renew_calls": lib.renew_calls,
             },
             "llm_calls": llm_calls,
+            "tool_result_mode": settings.orchestrator_tool_result_mode,
+            "token_ledger": _token_ledger(client, audit),
         }
 
 
@@ -491,6 +556,9 @@ def main() -> int:
         "mode": "live" if args.live else "fake",
         "prompt_version": PROMPT_VERSION,
         "llm_model": _settings(args.live, CASES[0]).llm_model,
+        # 23 AC-23e：本次运行的历史工具结果模式（full | degrade_history，
+        # 经 ORCHESTRATOR_TOOL_RESULT_MODE 环境变量切换），对照运行归因用
+        "tool_result_mode": _settings(args.live, CASES[0]).orchestrator_tool_result_mode,
         "python": platform.python_version(),
         "platform": platform.platform(),
         "cases": records,

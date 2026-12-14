@@ -215,6 +215,20 @@ def save_baseline(baseline: dict) -> None:
     )
 
 
+def ledger_format_errors(run: dict) -> list[str]:
+    """产物格式校验（23 AC-23d）：每条用例必须带 dict 形状的 token_ledger。
+
+    缺账本的产物无法回答「降级省多少、缓存命中率掉不掉」，判格式错误
+    （退出码 2）——旧版产物复评时在此显形，不得静默放行。
+    """
+    missing = [
+        record.get("case_id", "?")
+        for record in run.get("cases", [])
+        if not isinstance(record.get("token_ledger"), dict)
+    ]
+    return [f"{cid}: token_ledger 缺失或形状错误" for cid in missing]
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -255,6 +269,15 @@ def main() -> int:
         return 2
 
     mode = run["mode"]
+
+    # ---- 产物格式校验（23 AC-23d）：缺 token_ledger 判格式错误 ----
+    format_errors = ledger_format_errors(run)
+    if format_errors:
+        print(f"产物格式错误（{path.name}）：")
+        for item in format_errors:
+            print(f"  - {item}")
+        return 2
+
     failures = judge_run(run, CASES)
     baseline = load_baseline()
     regressed = regressions(baseline, mode, run, failures)

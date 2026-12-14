@@ -9,7 +9,8 @@ from __future__ import annotations
 import pytest
 
 from eval.cases import CASES
-from eval.score import judge_case, regressions
+from eval.run_eval import _context_stats, _token_ledger
+from eval.score import judge_case, ledger_format_errors, regressions
 
 
 def _case(case_id: str):
@@ -216,3 +217,73 @@ def test_regressions_ignores_improvements():
 @pytest.mark.parametrize("mode", ["fake", "live"])
 def test_regressions_empty_baseline_is_silent(mode: str):
     assert regressions({}, mode, {}, [("a", "redline", ["x"])]) == []
+
+
+# ---- token 账本（文档 23 AC-23d）----
+
+
+def test_ledger_format_error_on_missing():
+    """缺 token_ledger 的产物判格式错误（旧版产物不得静默放行）。"""
+    run = {"cases": [{"case_id": "a", "rounds": []}]}
+    assert ledger_format_errors(run) == ["a: token_ledger 缺失或形状错误"]
+
+
+def test_ledger_format_error_on_wrong_shape():
+    run = {"cases": [{"case_id": "a", "token_ledger": "oops"}]}
+    assert ledger_format_errors(run) == ["a: token_ledger 缺失或形状错误"]
+
+
+def test_ledger_format_ok_when_dict_present():
+    run = {"cases": [{"case_id": "a", "token_ledger": {"context_chars": 10}}]}
+    assert ledger_format_errors(run) == []
+
+
+def test_context_stats_buckets_by_role():
+    messages = [
+        {"role": "system", "content": "12345"},
+        {"role": "user", "content": "abc"},
+        {"role": "tool", "content": "xy"},
+        {"role": "tool", "content": "z"},
+    ]
+    stats = _context_stats(messages)
+    assert stats["context_chars"] == 11
+    assert stats["role_chars"] == {"system": 5, "user": 3, "tool": 3}
+
+
+def test_token_ledger_aggregates_calls_and_usage():
+    """账本跨 stream() 调用聚合：组装尺寸求和、usage 求和、路由汇总。"""
+    client_calls = [
+        {"context_chars": 100, "role_chars": {"system": 60, "user": 40}},
+        {"context_chars": 250, "role_chars": {"system": 60, "user": 40, "tool": 150}},
+    ]
+
+    class _Client:
+        calls = client_calls
+        usages = [
+            {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
+            {"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55},
+        ]
+
+    audit = {"tool_calls": [
+        {"tool": "timetable_query", "result": "ok"},
+        {"tool": "timetable_query", "result": "ok"},
+        {"tool": "kb_search", "result": "ok"},
+    ]}
+    ledger = _token_ledger(_Client(), audit)
+    assert ledger["context_chars"] == 350
+    assert ledger["context_chars_by_role"] == {"system": 120, "user": 80, "tool": 150}
+    assert ledger["usage"] == {
+        "prompt_tokens": 150, "completion_tokens": 15, "total_tokens": 165,
+    }
+    assert ledger["tool_calls"] == {"timetable_query": 2, "kb_search": 1}
+
+
+def test_token_ledger_usage_none_when_unmeasured():
+    """无 usage 尾块（fake 档 / 未开 include_usage）→ usage=None 如实缺省。"""
+
+    class _Client:
+        calls = [{"context_chars": 10, "role_chars": {"user": 10}}]
+
+    ledger = _token_ledger(_Client(), {"tool_calls": []})
+    assert ledger["usage"] is None
+    assert ledger["context_chars"] == 10
